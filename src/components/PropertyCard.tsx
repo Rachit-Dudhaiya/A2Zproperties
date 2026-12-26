@@ -8,6 +8,7 @@ import { formatPrice, toTitleCase, cleanListingText } from "@/lib/data";
 import {
   getPropertyAvailabilityLabel,
   getPropertyImages,
+  getPropertyVisitChargeConfig,
   getWalkthroughUrl,
   isPropertyUnavailable,
   type PropertyRecord,
@@ -31,6 +32,7 @@ const PropertyCard = ({ property, index = 0 }: Props) => {
   const walkthroughUrl = getWalkthroughUrl(property);
   const unavailable = isPropertyUnavailable(property);
   const availabilityLabel = getPropertyAvailabilityLabel(property);
+  const visitChargeConfig = getPropertyVisitChargeConfig(property);
 
   return (
     <div className="h-full">
@@ -206,6 +208,33 @@ const PropertyCard = ({ property, index = 0 }: Props) => {
               {Boolean(property.area) && (
                 <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-muted/60 font-medium ml-auto">
                   {property.area} sqft
+                </span>
+              )}
+            </div>
+
+            {/* Site Visit / Booking Charge Row */}
+            <div
+              className="flex items-center justify-between gap-2 pt-1.5 border-t border-border/40 text-[11px]"
+              title={visitChargeConfig.description}
+            >
+              <span className="text-muted-foreground font-medium truncate">
+                {visitChargeConfig.hasCustomCharge
+                  ? visitChargeConfig.description
+                  : "Site Visit Charge"}
+              </span>
+              {visitChargeConfig.hasCustomCharge ? (
+                <span
+                  className={`shrink-0 px-2 py-0.5 rounded-full font-semibold ${
+                    visitChargeConfig.amount === 0
+                      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                      : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                  }`}
+                >
+                  {visitChargeConfig.amount === 0 ? "Free Visit" : `Visit: ₹${visitChargeConfig.amount}`}
+                </span>
+              ) : (
+                <span className="shrink-0 px-2 py-0.5 rounded-full font-semibold bg-muted text-foreground">
+                  1st Free · ₹{visitChargeConfig.amount}
                 </span>
               )}
             </div>

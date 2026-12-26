@@ -14,6 +14,7 @@ import { Link } from "react-router-dom";
 import { openBookingWhatsApp } from "@/lib/whatsapp";
 import ResponsiveImage from "@/components/ResponsiveImage";
 import ImageLightbox from "@/components/ImageLightbox";
+import { toLightboxImages } from "@/lib/images";
 
 interface Props {
   propertyId: string;
@@ -261,7 +262,7 @@ export default function PropertyModal({ propertyId, trigger }: Props) {
         </div>
         {Array.isArray(property?.images) && property.images.length > 0 && (
           <ImageLightbox
-            images={property.images}
+            images={toLightboxImages(property.images, property?.title || "Property")}
             initialIndex={lightboxIndex}
             isOpen={lightboxOpen}
             onClose={() => setLightboxOpen(false)}

@@ -1,7 +1,17 @@
 import React, { useState } from "react";
 import { Building2, Phone, MapPin, Mail, Clock, ArrowUpRight, ShieldCheck, Award, Instagram } from "lucide-react";
 import { Link } from "react-router-dom";
-import { MAIN_PHONE, MAIN_PHONE_DISPLAY, SECONDARY_PHONE, SECONDARY_PHONE_DISPLAY, OFFICE_ADDRESS, OFFICE_HOURS } from "@/lib/data";
+import {
+  BUSINESS_EMAIL,
+  INSTAGRAM_URL,
+  MAIN_PHONE,
+  MAIN_PHONE_DISPLAY,
+  SECONDARY_PHONE,
+  SECONDARY_PHONE_DISPLAY,
+  OFFICE_ADDRESS,
+  OFFICE_HOURS,
+} from "@/lib/data";
+import { formatTelHref } from "@/lib/whatsapp";
 
 const Footer = () => {
   const [logoError, setLogoError] = useState(false);
@@ -22,6 +32,8 @@ const Footer = () => {
                   <img
                     src="/az-logo-clean.png"
                     alt="A TO Z Properties"
+                    width={418}
+                    height={322}
                     className="h-10 sm:h-11 w-auto max-w-full object-contain transition-transform duration-300 group-hover:scale-105 filter drop-shadow-[0_2px_8px_rgba(0,0,0,0.35)]"
                     onError={() => setLogoError(true)}
                   />
@@ -45,7 +57,7 @@ const Footer = () => {
           </p>
           <div className="pt-1">
             <a
-              href="https://www.instagram.com/a_to_z_properties?srtk=YjBoZnF0dzlyNXRk"
+              href={INSTAGRAM_URL}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-primary-foreground/10 hover:bg-accent hover:text-accent-foreground text-xs font-medium transition-all"
@@ -84,7 +96,7 @@ const Footer = () => {
             </li>
             <li>
               <Link to="/book" className="hover:text-accent transition-colors">
-                First Site Visit Free
+                Book a Site Visit
               </Link>
             </li>
           </ul>
@@ -146,7 +158,7 @@ const Footer = () => {
               <div className="space-y-1 font-medium text-primary-foreground">
                 <div className="flex items-center gap-2">
                   <a
-                    href={`tel:${MAIN_PHONE}`}
+                    href={formatTelHref(MAIN_PHONE)}
                     className="hover:text-accent transition-colors"
                   >
                     +91 {MAIN_PHONE_DISPLAY}
@@ -154,7 +166,7 @@ const Footer = () => {
                 </div>
                 <div>
                   <a
-                    href={`tel:${SECONDARY_PHONE}`}
+                    href={formatTelHref(SECONDARY_PHONE)}
                     className="hover:text-accent transition-colors"
                   >
                     +91 {SECONDARY_PHONE_DISPLAY}
@@ -166,8 +178,8 @@ const Footer = () => {
             {/* Email */}
             <li className="flex items-center gap-2.5">
               <Mail className="h-4 w-4 text-accent shrink-0" />
-              <a href="mailto:atozpropertiesrajkot@gmail.com" className="hover:text-accent transition-colors truncate">
-                atozpropertiesrajkot@gmail.com
+              <a href={`mailto:${BUSINESS_EMAIL}`} className="hover:text-accent transition-colors truncate">
+                {BUSINESS_EMAIL}
               </a>
             </li>
 
@@ -194,7 +206,7 @@ const Footer = () => {
           © {new Date().getFullYear()} A TO Z Properties, Rajkot. All rights reserved.
         </div>
         <div className="flex items-center gap-6">
-          <span>RERA Compliant Brokerage</span>
+          <span>Verified Rentals &amp; Advisory</span>
           <span className="text-primary-foreground/30">•</span>
           <span>Crafted with Precision by Rachit Dudhaiya</span>
         </div>

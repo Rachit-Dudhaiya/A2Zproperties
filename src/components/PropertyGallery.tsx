@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import useEmblaCarousel from "embla-carousel-react";
 import { ResponsiveImage } from "@/components/ResponsiveImage";
 import { ImageLightbox } from "@/components/ImageLightbox";
+import { toLightboxImages } from "@/lib/images";
 import { Badge } from "@/components/ui/badge";
 import { ChevronLeft, ChevronRight, Maximize2, ImageIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -267,7 +268,7 @@ export const PropertyGallery: React.FC<PropertyGalleryProps> = ({
       {/* 3. LIGHTBOX MODAL (Shared Mobile & Desktop)                     */}
       {/* ============================================================== */}
       <ImageLightbox
-        images={images}
+        images={toLightboxImages(images, title)}
         initialIndex={lightboxIndex}
         isOpen={lightboxOpen}
         onClose={() => setLightboxOpen(false)}

@@ -1,155 +1,47 @@
-import { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { useParams, Link, useNavigate, useLocation } from "react-router-dom";
-import { ArrowLeft, MapPin, Maximize, Phone, CheckCircle2, Clock, IndianRupee, ZoomIn, ZoomOut, RefreshCw, Instagram, MessageSquare, ChevronLeft, ChevronRight, X } from "lucide-react";
+import { useEffect, useMemo } from "react";
+import { useParams, Link, useLocation } from "react-router-dom";
+import { ArrowLeft, MapPin, Phone, CheckCircle2, Clock, Instagram, MessageSquare, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Carousel, CarouselContent, CarouselItem, CarouselNext, CarouselPrevious, type CarouselApi } from "@/components/ui/carousel";
-import { useToast } from "@/hooks/use-toast";
-import { cn } from "@/lib/utils";
-import { format } from "date-fns";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
-import ContactMenu from "@/components/ContactMenu";
-import { useAuth } from "@/hooks/useAuth";
-import { db, getIdToken } from "@/integrations/firebase/client";
-import { collection, addDoc, serverTimestamp, doc as fsDoc, getDoc as fsGetDoc, getDocs as fsGetDocs, query as fsQuery, orderBy as fsOrderBy } from "firebase/firestore";
 import {
   formatPrice,
   VISIT_CHARGE,
-  MAX_PROPERTIES_PER_VISIT,
-  PHONE_NUMBER,
   MAIN_PHONE,
   MAIN_PHONE_DISPLAY,
   SECONDARY_PHONE,
   SECONDARY_PHONE_DISPLAY,
-  UPI_ID,
-  GOOGLE_SHEET_URL,
+  OFFICE_HOURS,
   toTitleCase,
   cleanListingText,
-  getOptimizedCloudinaryUrl,
 } from "@/lib/data";
+import { getCloudinaryVariant } from "@/lib/images";
+import { buildWhatsAppUrl, formatTelHref } from "@/lib/whatsapp";
+import {
+  getPropertyAvailabilityLabel,
+  getPropertyImages,
+  getSimilarProperties,
+  getWalkthroughUrl,
+  isPropertyUnavailable,
+} from "@/lib/properties";
+import { useProperty } from "@/hooks/useProperties";
 import PropertyDetailSkeleton from "@/components/PropertyDetailSkeleton";
 import { motion } from "framer-motion";
-import { openBookingWhatsApp } from "@/lib/whatsapp";
 import PropertyCard from "@/components/PropertyCard";
 import PropertyGallery from "@/components/PropertyGallery";
 import SEO from "@/components/SEO";
 
 const PropertyDetail = () => {
   const { id } = useParams<{ id: string }>();
-  const { toast } = useToast();
-  const { user } = useAuth();
-  const navigate = useNavigate();
-
-  const [property, setProperty] = useState<any>(null);
-  const [allProperties, setAllProperties] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [selectedDate, setSelectedDate] = useState<Date>();
-  const [selectedSlot, setSelectedSlot] = useState("");
-  const [extraPropertyIds, setExtraPropertyIds] = useState<string[]>([]);
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [email, setEmail] = useState("");
-  const [message, setMessage] = useState("");
-  const [agreeToPay, setAgreeToPay] = useState(false);
-  const [paymentMethod, setPaymentMethod] = useState("cash_upi_on_visit");
   const location = useLocation();
-  const [carouselApi, setCarouselApi] = useState<CarouselApi | null>(null);
-  const [selectedIndex, setSelectedIndex] = useState(0);
-  const [paymentScreenshot, setPaymentScreenshot] = useState<File | null>(null);
-  const [paymentScreenshotPreview, setPaymentScreenshotPreview] = useState<string | null>(null);
-  const [uploadingScreenshot, setUploadingScreenshot] = useState(false);
-  const [showQr, setShowQr] = useState(false);
-  const [viewerOpen, setViewerOpen] = useState(false);
-  const [viewerIndex, setViewerIndex] = useState(0);
-  const [zoom, setZoom] = useState(1);
-  const [panX, setPanX] = useState(0);
-  const [panY, setPanY] = useState(0);
-  const isPanningRef = useRef(false);
-  const [isPanning, setIsPanning] = useState(false);
-  const lastPosRef = useRef<{ x: number; y: number } | null>(null);
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
-  const pinchStartDistRef = useRef<number | null>(null);
-  const pinchStartZoomRef = useRef<number | null>(null);
-  const pinchStartPanXRef = useRef<number | null>(null);
-  const pinchStartPanYRef = useRef<number | null>(null);
-  const pinchCenterRef = useRef<{ x: number; y: number } | null>(null);
-  const lastTapRef = useRef<number | null>(null);
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const imgRef = useRef<HTMLImageElement | null>(null);
-  const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null);
+  const { property, allProperties, isLoading: loading } = useProperty(id);
 
   useEffect(() => {
     window.scrollTo(0, 0);
-    let cancelled = false;
-    const fetchData = async () => {
-      if (!id) return;
-      if (!db) {
-        toast({ title: "Configuration error", description: "Firebase not configured. Set VITE_FIREBASE_* env vars.", variant: "destructive" });
-        setLoading(false);
-        return;
-      }
-      setLoading(true);
-      try {
-        const propRef = fsDoc(db, "properties", id);
-        const [initialPropSnap, allSnap] = await Promise.all([
-          fsGetDoc(propRef),
-          fsGetDocs(fsQuery(collection(db, "properties"), fsOrderBy("createdAt", "desc"))),
-        ]);
-        let propSnap = initialPropSnap;
-        if (!propSnap.exists() && id.includes("-")) {
-          const suffixId = id.split("-").pop();
-          if (suffixId) {
-            const fallbackSnap = await fsGetDoc(fsDoc(db, "properties", suffixId));
-            if (fallbackSnap.exists()) {
-              propSnap = fallbackSnap;
-            }
-          }
-        }
-        if (cancelled) return;
-        const propData = propSnap.exists() ? { id: propSnap.id, ...propSnap.data() } : null;
-        const allData = allSnap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((p) => p.id !== propSnap.id);
-        setProperty(propData);
-        setAllProperties(allData);
-      } catch (err: any) {
-        console.error("Failed to load property", err);
-        toast({ title: "Error", description: String(err?.message || err), variant: "destructive" });
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-    fetchData();
-    return () => { cancelled = true; };
-  }, [id, toast]);
-
-  const similarProperties = useMemo(() => {
-    if (!property || !allProperties.length) return [];
-    const currentType = (property.type || "").toString().trim().toLowerCase();
-
-    const normalizeType = (t: string) => {
-      const lower = t.toLowerCase();
-      if (/flat|apartment|bhk|residential|penthouse|studio/.test(lower)) return "flat";
-      if (/bungalow|villa|tenement|row house|independent house/.test(lower)) return "bungalow";
-      if (/commercial|shop|retail|showroom/.test(lower)) return "commercial";
-      if (/office|corporate|workspace/.test(lower)) return "office";
-      if (/plot|land|industrial land/.test(lower)) return "plot";
-      return lower;
-    };
-
-    const targetCategory = normalizeType(currentType);
-
-    return allProperties.filter((p) => {
-      if (p.id === property.id) return false;
-      const otherCategory = normalizeType((p.type || "").toString().trim());
-      if (targetCategory && otherCategory === targetCategory) return true;
-      if (currentType && (p.type || "").toString().toLowerCase().includes(currentType)) return true;
-      return false;
-    });
-  }, [property, allProperties]);
+  }, [id]);
 
   useEffect(() => {
-    // if URL has #booking, scroll to booking form
     if (location.hash === "#booking") {
       setTimeout(() => {
         const el = document.getElementById("booking");
@@ -158,214 +50,15 @@ const PropertyDetail = () => {
     }
   }, [location.hash]);
 
-  const getOptimizedUrl = (url: string, options: { width: number; height: number }) => {
-    if (url && url.includes('res.cloudinary.com')) {
-      const parts = url.split('/upload/');
-      if (parts.length === 2) {
-        return `${parts[0]}/upload/w_${options.width},h_${options.height},c_fill,q_auto,f_auto/${parts[1]}`;
-      }
-    }
-    return url;
-  };
+  const images = useMemo(() => getPropertyImages(property), [property]);
+  const similarProperties = useMemo(
+    () => getSimilarProperties(property, allProperties, 3),
+    [property, allProperties]
+  );
 
-  const images = useMemo(() => {
-    const list = Array.isArray(property?.images) ? property.images : [];
-    const cleaned = list.filter((src: any) => typeof src === "string" && src.trim() !== "");
-    const fallback = property?.image_url || property?.image || null;
-    if (fallback && !cleaned.includes(fallback)) cleaned.unshift(fallback);
-    return cleaned;
-  }, [property]);
-
-  const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
-
-  const getMaxPan = useCallback(() => {
-    const c = containerRef.current;
-    const img = imgRef.current;
-    if (!c || !img || !naturalSize) return { maxX: 0, maxY: 0 };
-    const cw = c.clientWidth;
-    const ch = c.clientHeight;
-    const nw = naturalSize.w;
-    const nh = naturalSize.h;
-    // base fit scale (object-contain)
-    const baseScale = Math.min(cw / nw, ch / nh);
-    const baseW = nw * baseScale;
-    const baseH = nh * baseScale;
-    const scaledW = baseW * zoom;
-    const scaledH = baseH * zoom;
-    const maxX = Math.max(0, (scaledW - cw) / 2);
-    const maxY = Math.max(0, (scaledH - ch) / 2);
-    return { maxX, maxY };
-  }, [naturalSize, zoom]);
-
-  const summaryLine = useMemo(() => {
-    if (!property) return "";
-    const parts: string[] = [];
-    if (property.bedrooms) parts.push(`${property.bedrooms} BHK`);
-    if (property.bathrooms) parts.push(`${property.bathrooms} Bathroom${property.bathrooms > 1 ? "s" : ""}`);
-    if (property.area) parts.push(`${property.area} sqft`);
-    return parts.join(" - ");
-  }, [property]);
-
-  const displayValue = (value: any) => {
-    if (value === null || value === undefined || value === "") return "-";
+  const displayValue = (value: unknown) => {
+    if (value === null || value === undefined || value === "" || value === "-") return "Not provided";
     return String(value);
-  };
-
-  const detailItems: { label: string; value: string }[] = property
-    ? [
-      { label: "Type", value: displayValue(property.type) },
-      { label: "Super Built-up area sqft", value: displayValue(property.super_builtup ?? property.superBuiltup ?? property.area) },
-      { label: "Furnishing", value: displayValue(property.furnishing ?? property.furnished) },
-      { label: "Listed By", value: displayValue(property.listed_by ?? property.listedBy ?? "ATOZ PROPERTIES") },
-      { label: "Carpet area sqft", value: displayValue(property.carpet_area ?? property.carpetArea ?? property.area) },
-      { label: "Maintenance (Monthly)", value: displayValue(property.maintenance ?? property.maintenance_monthly ?? property.maintenanceMonthly) },
-      { label: "Floor No", value: displayValue(property.floor_no ?? property.floorNo) },
-      { label: "Bedrooms", value: displayValue(property.bedrooms ?? property.bhk) },
-      { label: "Bathrooms", value: displayValue(property.bathrooms) },
-      { label: "Project Status", value: displayValue(property.project_status ?? property.projectStatus) },
-      { label: "Facing", value: displayValue(property.facing) },
-      { label: "Car Parking", value: displayValue(property.car_parking ?? property.carParking) },
-      { label: "Total Floors", value: displayValue(property.total_floors ?? property.totalFloors) },
-    ]
-    : [];
-
-  const upiPayUrl = useMemo(() => {
-    const note = property?.title ? `Site Visit - ${property.title}` : "Site Visit Booking";
-    const params = new URLSearchParams({
-      pa: UPI_ID,
-      pn: "ATOZ PROPERTIES",
-      am: String(VISIT_CHARGE),
-      cu: "INR",
-      tn: note,
-    });
-    return `upi://pay?${params.toString()}`;
-  }, [property?.title]);
-
-  const isMobile = useMemo(() => {
-    if (typeof navigator === "undefined") return false;
-    return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
-  }, []);
-
-  const qrSrc = useMemo(() => {
-    return `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(upiPayUrl)}`;
-  }, [upiPayUrl]);
-
-  useEffect(() => {
-    if (!carouselApi) return;
-    const onSelect = () => setSelectedIndex(carouselApi.selectedScrollSnap());
-    onSelect();
-    carouselApi.on("select", onSelect);
-    return () => {
-      carouselApi.off("select", onSelect);
-    };
-  }, [carouselApi]);
-
-  useEffect(() => {
-    if (!carouselApi) return;
-    carouselApi.scrollTo(0, true);
-    setSelectedIndex(0);
-  }, [carouselApi, property?.id]);
-
-  useEffect(() => {
-    if (paymentMethod !== "online") {
-      setPaymentScreenshot(null);
-      setPaymentScreenshotPreview(null);
-      setShowQr(false);
-    }
-  }, [paymentMethod]);
-
-  useEffect(() => {
-    return () => {
-      if (paymentScreenshotPreview) URL.revokeObjectURL(paymentScreenshotPreview);
-    };
-  }, [paymentScreenshotPreview]);
-
-  useEffect(() => {
-    if (!viewerOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setViewerOpen(false);
-      }
-      if (e.key === 'ArrowLeft' && images.length > 1) {
-        e.preventDefault();
-        setViewerIndex((i) => (i - 1 + images.length) % images.length);
-      }
-      if (e.key === 'ArrowRight' && images.length > 1) {
-        e.preventDefault();
-        setViewerIndex((i) => (i + 1) % images.length);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [viewerOpen, images.length]);
-
-  // reset zoom when opening viewer or changing image
-  useEffect(() => {
-    if (viewerOpen) setZoom(1);
-    setPanX(0);
-    setPanY(0);
-    isPanningRef.current = false;
-    setIsPanning(false);
-  }, [viewerOpen, viewerIndex]);
-
-  // clamp pan when zoom or measurements change
-  useEffect(() => {
-    const { maxX, maxY } = getMaxPan();
-    setPanX((px) => clamp(px, -maxX, maxX));
-    setPanY((py) => clamp(py, -maxY, maxY));
-  }, [getMaxPan]);
-
-  const handlePaymentScreenshotChange = (file: File | null) => {
-    if (!file) {
-      setPaymentScreenshot(null);
-      setPaymentScreenshotPreview(null);
-      return;
-    }
-    setPaymentScreenshot(file);
-    const nextPreview = URL.createObjectURL(file);
-    setPaymentScreenshotPreview(nextPreview);
-  };
-
-  const fileToBase64 = (file: File) => new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ""));
-    reader.onerror = () => reject(reader.error || new Error("Failed to read file"));
-    reader.readAsDataURL(file);
-  });
-
-  const submitPaymentScreenshot = async (bookingId?: string) => {
-    if (!paymentScreenshot) return;
-    setUploadingScreenshot(true);
-    try {
-      const base64 = await fileToBase64(paymentScreenshot);
-      const formData = new FormData();
-      formData.append("bookingId", bookingId || "");
-      formData.append("name", name || "");
-      formData.append("phone", phone || "");
-      formData.append("amount", String(VISIT_CHARGE));
-      formData.append("upi", UPI_ID);
-      formData.append("propertyId", property?.id || "");
-      formData.append("propertyTitle", property?.title || "");
-      formData.append("visitDate", selectedDate ? format(selectedDate, "yyyy-MM-dd") : "");
-      formData.append("timeSlot", selectedSlot || "");
-      formData.append("paymentMethod", paymentMethod);
-      formData.append("screenshotName", paymentScreenshot.name);
-      formData.append("screenshot", base64);
-      formData.append("timestamp", new Date().toISOString());
-
-      try {
-        const res = await fetch(GOOGLE_SHEET_URL, { method: "POST", body: formData });
-        if (res.type !== "opaque" && !res.ok) throw new Error(`Sheet error ${res.status}`);
-      } catch (err) {
-        await fetch(GOOGLE_SHEET_URL, { method: "POST", mode: "no-cors", body: formData });
-      }
-    } catch (err: any) {
-      console.warn("Failed to upload payment screenshot", err);
-      toast({ title: "Screenshot upload failed", description: "We will verify manually if needed.", variant: "destructive" });
-    } finally {
-      setUploadingScreenshot(false);
-    }
   };
 
   if (loading) {
@@ -384,170 +77,93 @@ const PropertyDetail = () => {
         <Navbar />
         <div className="container mx-auto px-4 py-20 text-center">
           <h1 className="text-2xl font-display font-bold">Property Not Found</h1>
-          <Link to="/properties"><Button className="mt-4 font-body">Back to Properties</Button></Link>
+          <Link to="/properties">
+            <Button className="mt-4 font-body">Back to Properties</Button>
+          </Link>
         </div>
         <Footer />
       </div>
     );
   }
 
-  const selectedPropertyIds = [property.id, ...extraPropertyIds];
+  const unavailable = isPropertyUnavailable(property);
+  const availabilityLabel = getPropertyAvailabilityLabel(property);
+  const walkthroughUrl = getWalkthroughUrl(property);
+  const lastVerifiedRaw = property.last_verified || null;
 
-  const toggleExtra = (pid: string) => {
-    if (extraPropertyIds.includes(pid)) {
-      setExtraPropertyIds(extraPropertyIds.filter((x) => x !== pid));
-    } else if (extraPropertyIds.length < MAX_PROPERTIES_PER_VISIT - 1) {
-      setExtraPropertyIds([...extraPropertyIds, pid]);
-    } else {
-      toast({ title: "Maximum 3 properties", description: `You can select up to ${MAX_PROPERTIES_PER_VISIT} properties per visit.`, variant: "destructive" });
-    }
-  };
+  const detailItems: { label: string; value: string }[] = [
+    { label: "Property ID", value: property.id },
+    { label: "Type", value: displayValue(property.type) },
+    { label: "Availability", value: availabilityLabel },
+    ...(lastVerifiedRaw ? [{ label: "Last Verified", value: String(lastVerifiedRaw) }] : []),
+    {
+      label: "Super Built-up area sqft",
+      value: displayValue(property.super_builtup ?? property.superBuiltup ?? property.area),
+    },
+    { label: "Furnishing", value: displayValue(property.furnishing ?? property.furnished) },
+    { label: "Listed By", value: displayValue(property.listed_by ?? property.listedBy ?? "ATOZ PROPERTIES") },
+    { label: "Carpet area sqft", value: displayValue(property.carpet_area ?? property.carpetArea ?? property.area) },
+    {
+      label: "Maintenance (Monthly)",
+      value: displayValue(property.maintenance ?? property.maintenance_monthly ?? property.maintenanceMonthly),
+    },
+    { label: "Floor No", value: displayValue(property.floor_no ?? property.floorNo ?? property.floor) },
+    { label: "Bedrooms", value: displayValue(property.bedrooms ?? property.bhk) },
+    { label: "Bathrooms", value: displayValue(property.bathrooms) },
+    { label: "Project Status", value: displayValue(property.project_status ?? property.projectStatus) },
+    { label: "Facing", value: displayValue(property.facing) },
+    { label: "Car Parking", value: displayValue(property.car_parking ?? property.carParking) },
+    { label: "Total Floors", value: displayValue(property.total_floors ?? property.totalFloors) },
+  ];
 
-  const handleBooking = async () => {
-    if (!user) {
-      toast({ title: "Please sign in", description: "You need to sign in to book a visit.", variant: "destructive" });
-      navigate("/auth");
-      return;
-    }
-    if (!name || !phone || !selectedDate || !selectedSlot) {
-      toast({ title: "Please fill all required fields", description: "Name, phone, date and time slot are required.", variant: "destructive" });
-      return;
-    }
-    if (!agreeToPay) {
-      toast({ title: "Payment required", description: `Please agree to pay ₹${VISIT_CHARGE} booking charge.`, variant: "destructive" });
-      return;
-    }
-    if (paymentMethod === "online" && !paymentScreenshot) {
-      toast({ title: "Upload required", description: "Please upload your payment screenshot.", variant: "destructive" });
-      return;
-    }
-    try {
-      if (!db) {
-        toast({ title: "Configuration error", description: "Firebase not configured. Set VITE_FIREBASE_* env vars.", variant: "destructive" });
-        return;
-      }
-      // compute visit_datetime from selectedDate (Date) + selectedSlot (e.g. "10:30 AM")
-      const [timePart, meridiem] = selectedSlot.split(" ");
-      const [hhStr, mmStr] = timePart.split(":");
-      let hh = Number(hhStr) % 12;
-      const mm = Number(mmStr || 0);
-      if ((meridiem || "").toUpperCase() === "PM") hh += 12;
-      const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
-      const utcMillis = Date.UTC(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate(), hh, mm) - IST_OFFSET_MS;
-      const visitDateTime = new Date(utcMillis);
-
-      const bookingRef = await addDoc(collection(db, "bookings"), {
-        user_id: user.id,
-        name,
-        phone,
-        email: email || null,
-        visit_date: format(selectedDate, "yyyy-MM-dd"),
-        time_slot: selectedSlot,
-        visit_datetime: visitDateTime,
-        property_ids: selectedPropertyIds,
-        charge: VISIT_CHARGE,
-        payment: { amount: VISIT_CHARGE, status: paymentMethod === "online" ? "submitted" : "pending", method: paymentMethod },
-        status: "pending",
-        createdAt: serverTimestamp(),
-      });
-
-      if (paymentMethod === "online") {
-        await submitPaymentScreenshot(bookingRef.id);
-      }
-
-      const propertyTitleMap = [property, ...allProperties].reduce((acc: Record<string, string>, p: any) => {
-        if (p?.id) acc[p.id] = p.title || p.id;
-        return acc;
-      }, {});
-      openBookingWhatsApp({
-        bookingId: bookingRef.id,
-        name,
-        phone,
-        date: format(selectedDate, "yyyy-MM-dd"),
-        slot: selectedSlot,
-        propertyTitles: selectedPropertyIds.map((pid) => propertyTitleMap[pid] || pid),
-        location: property?.location || property?.address,
-        charge: VISIT_CHARGE,
-        total: VISIT_CHARGE,
-        notes: message || undefined,
-      });
-
-      toast({ title: "Visit Booked!", description: "We will confirm your visit shortly." });
-      try {
-        // create admin notification referencing the booking id
-        await addDoc(collection(db, "notifications"), {
-          type: "booking",
-          refId: bookingRef.id,
-          title: "New Booking",
-          message: `${name} • ${phone}`,
-          read: false,
-          createdAt: serverTimestamp(),
-        });
-        try {
-          const fnUrl = import.meta.env.VITE_FUNCTIONS_URL || "/api";
-          const token = await getIdToken();
-          const headers: Record<string, string> = { "Content-Type": "application/json" };
-          if (token) headers.Authorization = `Bearer ${token}`;
-          await fetch(`${fnUrl.replace(/\/$/, '')}/sendNotification`, {
-            method: "POST",
-            headers,
-            body: JSON.stringify({ type: "booking", refId: bookingRef.id, title: "New Booking", message: `${name} • ${phone}` }),
-          });
-        } catch (e) {
-          console.warn("sendNotification call failed", e);
-        }
-      } catch (e) {
-        console.warn("Failed to create notification", e);
-      }
-    } catch (err: any) {
-      toast({ title: "Error", description: String(err?.message || err), variant: "destructive" });
-      return;
-    }
-    setName(""); setPhone(""); setEmail(""); setMessage("");
-    setSelectedDate(undefined); setSelectedSlot(""); setExtraPropertyIds([]);
-    setPaymentScreenshot(null);
-    setPaymentScreenshotPreview(null);
-  };
-
-  const bhkStr = property.bedrooms ? `${property.bedrooms} BHK` : cleanListingText(property.type || "Flat");
+  const bhkStr = property.bedrooms ? `${property.bedrooms} BHK` : cleanListingText(property.type || "Property");
   const areaStr = cleanListingText(property.location || property.address || "Rajkot");
   const rentStr = property.price ? Number(property.price).toLocaleString("en-IN") : "";
-  const furnishingStr = property.furnishing || property.furnished || "Semi-Furnished";
-  const typeStr = property.type || "Flat";
-  const carpetStr = property.carpet_area || property.carpetArea || property.area || "Spacious";
-  const floorStr = property.floor || property.total_floors || "1st Floor";
-  const depositStr = property.deposit
-    ? formatPrice(property.deposit)
-    : property.security_deposit
-    ? formatPrice(property.security_deposit)
-    : "1 Month (Standard)";
-  const brokerageStr = property.brokerage || "1 Month Rent (Standard)";
+  const rawFurnishing = property.furnishing && property.furnishing !== "-" ? property.furnishing : property.furnished;
+  const furnishingStr = rawFurnishing && rawFurnishing !== "-" ? toTitleCase(String(rawFurnishing)) : "Not provided";
+  const typeStr = property.type || "Property";
+  const rawCarpet = property.carpet_area || property.carpetArea || property.area;
+  const carpetStr = rawCarpet ? `${rawCarpet} sqft` : "Not provided";
+  const rawFloor = property.floor_no ?? property.floorNo ?? property.floor;
+  const floorStr = rawFloor !== null && rawFloor !== undefined && rawFloor !== "" ? String(rawFloor) : "Not provided";
 
-  // Task 3: Exact Title pattern
-  const pageTitle = `${bhkStr} for Rent in ${areaStr}, Rajkot – ₹${rentStr}/month | A TO Z`;
-  const pageDesc = `${bhkStr} ${furnishingStr} ${typeStr} for rent at ${areaStr}, Rajkot. ${carpetStr} sq ft, ₹${rentStr}/month. Call/WhatsApp for a site visit.`;
-  const pageH1 = `${bhkStr} ${toTitleCase(furnishingStr)} ${toTitleCase(typeStr)} for Rent – ${toTitleCase(areaStr)}, Rajkot`;
+  const rawDeposit = property.deposit ?? property.security_deposit;
+  const depositStr =
+    rawDeposit !== null && rawDeposit !== undefined && rawDeposit !== ""
+      ? Number.isFinite(Number(rawDeposit))
+        ? formatPrice(Number(rawDeposit))
+        : String(rawDeposit)
+      : "Not provided";
+  const brokerageStr = property.brokerage ? String(property.brokerage) : "Not provided";
 
-  // Task 4: RealEstateListing JSON-LD Schema
+  const pageTitle = `${bhkStr} for Rent in ${areaStr}, Rajkot${rentStr ? ` – ₹${rentStr}/month` : ""} | A TO Z`;
+  const pageDesc = `${bhkStr}${rawFurnishing && rawFurnishing !== "-" ? ` ${rawFurnishing}` : ""} ${typeStr} at ${areaStr}, Rajkot.${rawCarpet ? ` ${rawCarpet} sq ft,` : ""}${rentStr ? ` ₹${rentStr}/month.` : ""} Call/WhatsApp for a site visit.`;
+  const pageH1 = `${bhkStr}${rawFurnishing && rawFurnishing !== "-" ? ` ${toTitleCase(String(rawFurnishing))}` : ""} ${toTitleCase(typeStr)} – ${toTitleCase(areaStr)}, Rajkot`;
+
+  const primaryImage =
+    images.length > 0 ? getCloudinaryVariant(images[0], 1200) : "https://www.atozproperties.co.in/og-image.jpg";
+
   const listingJsonLd = {
     "@context": "https://schema.org",
     "@type": "RealEstateListing",
-    "name": toTitleCase(property.title || pageH1),
-    "url": `https://www.atozproperties.co.in/property/${property.id}`,
-    "image":
-      Array.isArray(property.images) && property.images.length > 0
-        ? getOptimizedCloudinaryUrl(property.images[0], 1200)
-        : "https://www.atozproperties.co.in/og-image.jpg",
-    "datePosted": property.createdAt?.seconds
+    name: toTitleCase(property.title || pageH1),
+    url: `https://www.atozproperties.co.in/property/${property.id}`,
+    image: primaryImage,
+    datePosted: property.createdAt?.seconds
       ? new Date(property.createdAt.seconds * 1000).toISOString()
       : new Date().toISOString(),
-    "offers": {
+    offers: {
       "@type": "Offer",
-      "price": property.price || 0,
-      "priceCurrency": "INR",
-      "businessFunction": "http://purl.org/goodrelations/v1#LeaseOut",
+      price: Number(property.price || 0),
+      priceCurrency: "INR",
+      availability: unavailable ? "https://schema.org/OutOfStock" : "https://schema.org/InStock",
+      businessFunction: "http://purl.org/goodrelations/v1#LeaseOut",
     },
   };
+
+  const waHref = buildWhatsAppUrl(
+    `Hello A TO Z Properties, I am interested in viewing: ${toTitleCase(property.title)} (ID: ${property.id})`
+  );
 
   return (
     <div className="min-h-screen bg-background">
@@ -557,36 +173,61 @@ const PropertyDetail = () => {
         canonical={`https://www.atozproperties.co.in/property/${property.id}`}
         ogTitle={pageTitle}
         ogDescription={pageDesc}
-        ogImage={
-          Array.isArray(property.images) && property.images.length > 0
-            ? getOptimizedCloudinaryUrl(property.images[0], 1200)
-            : undefined
-        }
+        ogImage={primaryImage}
         jsonLd={listingJsonLd}
       />
       <Navbar />
       <div className="container mx-auto px-4 py-8">
-        <Link to="/properties" className="inline-flex items-center gap-2 text-muted-foreground hover:text-foreground font-body text-sm mb-6">
+        <Link
+          to="/properties"
+          className="inline-flex items-center gap-2 text-muted-foreground hover:text-foreground font-body text-sm mb-6"
+        >
           <ArrowLeft className="h-4 w-4" /> Back to Properties
         </Link>
+
+        {unavailable && (
+          <div className="mb-6 p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900 flex items-center gap-3 text-rose-800 dark:text-rose-200 text-sm">
+            <AlertTriangle className="h-5 w-5 shrink-0" />
+            <div>
+              <strong>{availabilityLabel}:</strong> This property is no longer marked as available for new visits. Contact us or browse similar available listings below.
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           <div className="lg:col-span-2">
             <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
-                            <PropertyGallery
+              <PropertyGallery
                 images={images}
                 title={toTitleCase(property.title)}
-                status={cleanListingText(property.status)}
-                type={cleanListingText(property.type)}
+                status={unavailable ? availabilityLabel : cleanListingText(property.status || "")}
+                type={cleanListingText(property.type || "")}
               />
 
-<div className="mt-6">
+              <div className="mt-6">
                 <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
                   <div>
-                    <span className="text-xs font-mono uppercase tracking-widest text-accent font-semibold">
-                      {cleanListingText(property.type)} • {cleanListingText(property.status)}
-                    </span>
-                    {/* Task 3 & 4 H1 */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-mono uppercase tracking-widest text-accent font-semibold">
+                        {cleanListingText(property.type || "")} • {cleanListingText(property.status || "")}
+                      </span>
+                      <Badge
+                        variant="outline"
+                        className={
+                          unavailable
+                            ? "border-rose-300 bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300"
+                            : "border-emerald-300 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
+                        }
+                      >
+                        {availabilityLabel}
+                      </Badge>
+                      {lastVerifiedRaw && (
+                        <span className="text-[11px] font-mono text-muted-foreground">
+                          Verified: {lastVerifiedRaw}
+                        </span>
+                      )}
+                    </div>
+
                     <h1 className="text-2xl sm:text-3xl md:text-4xl font-display font-bold text-foreground mt-1">
                       {pageH1}
                     </h1>
@@ -599,10 +240,10 @@ const PropertyDetail = () => {
                       </div>
                     )}
 
-                    {(property.video_url || property.instagram_reel_url || property.walkthrough_url) && (
+                    {walkthroughUrl && (
                       <div className="mt-3">
                         <a
-                          href={property.video_url || property.instagram_reel_url || property.walkthrough_url}
+                          href={walkthroughUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-gradient-to-r from-pink-500/10 via-purple-500/10 to-indigo-500/10 text-pink-600 dark:text-pink-400 border border-pink-500/30 hover:border-pink-500/60 hover:scale-[1.02] active:scale-95 transition-all shadow-xs"
@@ -616,26 +257,28 @@ const PropertyDetail = () => {
                   </div>
                   <div className="text-left md:text-right">
                     <div className="text-2xl sm:text-3xl md:text-4xl font-display font-bold text-accent">
-                      {formatPrice(property.price)}
+                      {formatPrice(Number(property.price || 0))}
                       {property.status === "For Rent" && (
                         <span className="text-sm font-body text-muted-foreground ml-1">/month</span>
                       )}
                     </div>
                     <span className="text-xs text-muted-foreground font-mono uppercase tracking-wider">
-                      Verified Rental Listing
+                      ID: {property.id}
                     </span>
                   </div>
                 </div>
 
-                {/* Task 4: Near the top of each property page show rent, deposit, brokerage, carpet area, furnishing, floor and exact area name */}
+                {/* Key Rental Facts & Pricing Details (Only shown reliably; unknown -> "Not provided") */}
                 <div className="mt-6 p-5 rounded-2xl bg-card border border-border/80 shadow-xs">
                   <div className="text-xs font-mono font-semibold uppercase tracking-wider text-accent mb-3">
                     Key Rental Facts &amp; Pricing Details
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 text-left">
                     <div className="p-2.5 rounded-xl bg-muted/50 border border-border/50">
-                      <div className="text-[11px] text-muted-foreground font-body">Monthly Rent</div>
-                      <div className="text-sm font-display font-bold text-accent mt-0.5">{formatPrice(property.price)}</div>
+                      <div className="text-[11px] text-muted-foreground font-body">Monthly Rent / Price</div>
+                      <div className="text-sm font-display font-bold text-accent mt-0.5">
+                        {property.price ? formatPrice(Number(property.price)) : "Not provided"}
+                      </div>
                     </div>
                     <div className="p-2.5 rounded-xl bg-muted/50 border border-border/50">
                       <div className="text-[11px] text-muted-foreground font-body">Security Deposit</div>
@@ -647,11 +290,11 @@ const PropertyDetail = () => {
                     </div>
                     <div className="p-2.5 rounded-xl bg-muted/50 border border-border/50">
                       <div className="text-[11px] text-muted-foreground font-body">Carpet Area</div>
-                      <div className="text-sm font-display font-bold text-foreground mt-0.5">{carpetStr} sqft</div>
+                      <div className="text-sm font-display font-bold text-foreground mt-0.5">{carpetStr}</div>
                     </div>
                     <div className="p-2.5 rounded-xl bg-muted/50 border border-border/50">
                       <div className="text-[11px] text-muted-foreground font-body">Furnishing</div>
-                      <div className="text-sm font-display font-bold text-foreground mt-0.5">{toTitleCase(furnishingStr)}</div>
+                      <div className="text-sm font-display font-bold text-foreground mt-0.5">{furnishingStr}</div>
                     </div>
                     <div className="p-2.5 rounded-xl bg-muted/50 border border-border/50">
                       <div className="text-[11px] text-muted-foreground font-body">Floor</div>
@@ -692,7 +335,7 @@ const PropertyDetail = () => {
                 {/* Features & Amenities */}
                 {property.features && property.features.length > 0 && (
                   <div className="mt-8 bg-card rounded-2xl p-6 border border-border shadow-card">
-                    <h3 className="text-xl font-display font-bold text-foreground mb-4">Features & Amenities</h3>
+                    <h3 className="text-xl font-display font-bold text-foreground mb-4">Features &amp; Amenities</h3>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                       {property.features.map((f: string) => (
                         <div
@@ -719,52 +362,48 @@ const PropertyDetail = () => {
               transition={{ delay: 0.15 }}
               className="bg-card rounded-2xl p-6 border border-border shadow-card sticky top-24 space-y-6"
             >
-              {/* Agent Profile Strip */}
               <div className="flex items-center gap-3.5 pb-4 border-b border-border">
                 <div className="w-12 h-12 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center font-display font-bold text-primary text-lg">
                   AZ
                 </div>
                 <div>
-                  <h4 className="font-display font-bold text-base text-card-foreground">
-                    A TO Z Properties
-                  </h4>
-                  <p className="text-xs text-muted-foreground font-mono">
-                    Official Advisory Desk • Rajkot
-                  </p>
+                  <h4 className="font-display font-bold text-base text-card-foreground">A TO Z Properties</h4>
+                  <p className="text-xs text-muted-foreground font-mono">Official Advisory Desk • Rajkot</p>
                 </div>
               </div>
 
-              {/* Visit Charge Pill */}
               <div className="p-4 rounded-xl bg-muted/60 border border-border space-y-1">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                     First Site Visit
                   </span>
-                  <span className="font-display font-bold text-lg text-foreground">
-                    FREE
-                  </span>
+                  <span className="font-display font-bold text-lg text-foreground">FREE</span>
                 </div>
                 <p className="text-[11px] text-muted-foreground leading-snug">
-                  Your first site booking is free. Later visits cost ₹{VISIT_CHARGE}. Tour up to 3 shortlisted properties with our senior advisor.
+                  Your first site booking is free. Subsequent visits carry a ₹{VISIT_CHARGE} visit fee covering up to 3 shortlisted properties with our advisor.
                 </p>
               </div>
 
-              {/* Action Buttons & Contact Box (Proper view call numbers) */}
               <div className="space-y-3">
-                <Link
-                  to={
-                    window.localStorage.getItem("a2z_auth_user")
-                      ? `/book?propertyId=${encodeURIComponent(property.id)}`
-                      : `/auth?redirect=${encodeURIComponent(`/book?propertyId=${property.id}`)}`
-                  }
-                  className="block"
-                >
-                  <Button className="w-full h-12 bg-amber-400 hover:bg-amber-300 text-stone-950 font-bold shadow-md hover:shadow-xl rounded-full border border-amber-300/80 transition-all duration-300 hover:scale-[1.02] active:scale-95 text-sm sm:text-base flex items-center justify-center cursor-pointer">
-                    Book Site Visit
+                {unavailable ? (
+                  <Button disabled className="w-full h-12 rounded-full font-bold text-sm sm:text-base">
+                    {availabilityLabel} — Not Bookable
                   </Button>
-                </Link>
+                ) : (
+                  <Link
+                    to={
+                      window.localStorage.getItem("a2z_auth_user")
+                        ? `/book?propertyId=${encodeURIComponent(property.id)}`
+                        : `/auth?redirect=${encodeURIComponent(`/book?propertyId=${property.id}`)}`
+                    }
+                    className="block"
+                  >
+                    <Button className="w-full h-12 bg-amber-400 hover:bg-amber-300 text-stone-950 font-bold shadow-md hover:shadow-xl rounded-full border border-amber-300/80 transition-all duration-300 hover:scale-[1.02] active:scale-95 text-sm sm:text-base flex items-center justify-center cursor-pointer">
+                      Book Site Visit
+                    </Button>
+                  </Link>
+                )}
 
-                {/* User-friendly Contact Broker Desk Card */}
                 <div className="p-4 rounded-2xl bg-card border border-border/80 shadow-sm space-y-3.5 text-xs font-body">
                   <div className="flex items-center justify-between pb-2.5 border-b border-border/60">
                     <div className="flex items-center gap-2">
@@ -784,12 +423,11 @@ const PropertyDetail = () => {
                     </span>
                   </div>
 
-                  {/* Primary Number + Quick Action Buttons */}
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="text-muted-foreground font-medium text-xs">Primary Contact:</span>
                       <a
-                        href={`tel:+91${MAIN_PHONE}`}
+                        href={formatTelHref(MAIN_PHONE)}
                         className="text-base font-bold font-mono tracking-tight text-foreground hover:text-accent transition-colors"
                       >
                         +91 {MAIN_PHONE_DISPLAY}
@@ -797,15 +435,13 @@ const PropertyDetail = () => {
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <a
-                        href={`tel:+91${MAIN_PHONE}`}
+                        href={formatTelHref(MAIN_PHONE)}
                         className="h-9 px-3 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 font-semibold text-xs flex items-center justify-center gap-1.5 transition-all active:scale-95 shadow-xs"
                       >
                         <Phone className="h-3.5 w-3.5 text-accent" /> Call Now
                       </a>
                       <a
-                        href={`https://wa.me/91${MAIN_PHONE}?text=${encodeURIComponent(
-                          `Hello A TO Z Properties, I am interested in viewing: ${toTitleCase(property.title)} (ID: ${property.id})`
-                        )}`}
+                        href={waHref}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="h-9 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs flex items-center justify-center gap-1.5 transition-all active:scale-95 shadow-xs"
@@ -815,29 +451,27 @@ const PropertyDetail = () => {
                     </div>
                   </div>
 
-                  {/* Secondary Number */}
                   <div className="pt-2 border-t border-border/60 flex items-center justify-between">
                     <div>
                       <p className="text-[11px] text-muted-foreground">Alternate Line:</p>
                       <a
-                        href={`tel:+91${SECONDARY_PHONE}`}
+                        href={formatTelHref(SECONDARY_PHONE)}
                         className="text-sm font-semibold font-mono tracking-tight text-foreground hover:text-accent transition-colors"
                       >
                         +91 {SECONDARY_PHONE_DISPLAY}
                       </a>
                     </div>
                     <a
-                      href={`tel:+91${SECONDARY_PHONE}`}
+                      href={formatTelHref(SECONDARY_PHONE)}
                       className="h-8 px-3 rounded-lg bg-muted hover:bg-muted/80 text-foreground font-semibold text-xs flex items-center gap-1.5 border border-border/80 transition-all active:scale-95"
                     >
                       <Phone className="h-3.5 w-3.5 text-accent" /> Call
                     </a>
                   </div>
 
-                  {/* Timings */}
                   <div className="pt-2 border-t border-border/60 text-center text-[11px] text-muted-foreground flex items-center justify-center gap-1.5">
                     <Clock className="h-3.5 w-3.5 text-accent shrink-0" />
-                    <span>Office Hours: Mon–Sun 10:00 AM – 10:00 PM</span>
+                    <span>Office Hours: {OFFICE_HOURS}</span>
                   </div>
                 </div>
               </div>
@@ -845,7 +479,6 @@ const PropertyDetail = () => {
           </div>
         </div>
 
-        {/* Similar Properties Row (Filtered by Category / Type) */}
         {similarProperties.length > 0 && (
           <section className="mt-16 pt-12 border-t border-border">
             <div className="flex items-center justify-between mb-8">
@@ -867,19 +500,15 @@ const PropertyDetail = () => {
               </Link>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-              {similarProperties.slice(0, 3).map((similar, i) => (
+              {similarProperties.map((similar, i) => (
                 <PropertyCard key={similar.id} property={similar} index={i} />
               ))}
             </div>
           </section>
         )}
       </div>
-      {/* <div className="fixed bottom-6 right-6 z-50 text-black bg-white/30 backdrop-blur-sm p-2 rounded-lg text-xs font-bold opacity-70 pointer-events-none">
-        A to Z Properties
-      </div> */}
       <Footer />
-
-      </div>
+    </div>
   );
 };
 

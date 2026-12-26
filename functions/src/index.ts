@@ -197,16 +197,30 @@ app.post('/sendNotification', async (req, res) => {
     });
     if (tokens.length === 0) return res.json({ ok: true, sent: 0 });
 
+    const resolvedTitle =
+      title || (type === 'booking' ? 'New Site Visit Booking' : type === 'inquiry' ? 'New Property Inquiry' : 'Notification');
+
     const payload: admin.messaging.MulticastMessage = {
       tokens,
       notification: {
-        title: title || (type === 'booking' ? 'New Booking' : 'Notification'),
+        title: resolvedTitle,
         body: message || '',
       },
-      data: { type: String(type || ''), refId: String(refId || ''), ...Object.fromEntries(Object.entries(data || {}).map(([k, v]) => [k, String(v)])) },
+      webpush: {
+        notification: {
+          title: resolvedTitle,
+          body: message || '',
+          icon: 'https://www.atozproperties.co.in/az-logo-clean.png',
+          badge: 'https://www.atozproperties.co.in/az-logo-clean.png',
+        },
+        fcmOptions: {
+          link: '/dashboard',
+        },
+      },
+      data: { type: String(type || ''), refId: String(refId || ''), link: '/dashboard', ...Object.fromEntries(Object.entries(data || {}).map(([k, v]) => [k, String(v)])) },
     };
 
-    const result = await admin.messaging().sendMulticast(payload);
+    const result = await admin.messaging().sendEachForMulticast(payload);
 
     // cleanup invalid tokens
     const invalidTokens: string[] = [];

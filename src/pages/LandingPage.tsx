@@ -15,8 +15,9 @@ import {
   OFFICE_MAP_URL,
   VISIT_CHARGE,
 } from "@/lib/data";
-import { db } from "@/integrations/firebase/client";
-import { collection, query as fsQuery, orderBy as fsOrderBy, onSnapshot, getDocs } from "firebase/firestore";
+import { buildWhatsAppUrl, formatTelHref } from "@/lib/whatsapp";
+import { isPropertyUnavailable } from "@/lib/properties";
+import { useProperties } from "@/hooks/useProperties";
 import {
   MapPin,
   Phone,
@@ -42,49 +43,17 @@ export default function LandingPage({ slugOverride }: LandingPageProps) {
   const slug = slugOverride || location.pathname.replace(/^\//, "");
   const pageData: LandingPageData | undefined = LANDING_PAGES[slug];
 
-  const [properties, setProperties] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data: properties = [], isLoading: loading } = useProperties();
   const [openFaq, setOpenFaq] = useState<number | null>(0);
 
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [slug]);
 
-  useEffect(() => {
-    if (!db) {
-      setLoading(false);
-      return;
-    }
-    const col = collection(db, "properties");
-    const q = fsQuery(col, fsOrderBy("createdAt", "desc"));
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const out: any[] = [];
-        snap.forEach((d) => out.push({ id: d.id, ...d.data() }));
-        setProperties(out);
-        setLoading(false);
-      },
-      async (err) => {
-        console.warn("Snapshot error, falling back to one-time getDocs:", err);
-        try {
-          const snap = await getDocs(col);
-          const out: any[] = [];
-          snap.forEach((d) => out.push({ id: d.id, ...d.data() }));
-          setProperties(out);
-        } catch (e) {
-          console.error("Firestore getDocs fallback error:", e);
-        } finally {
-          setLoading(false);
-        }
-      }
-    );
-    return () => unsub();
-  }, []);
-
   const matchingProperties = useMemo(() => {
     if (!pageData) return [];
     return properties.filter((p) => {
+      if (isPropertyUnavailable(p)) return false;
       try {
         return pageData.filter(p);
       } catch {
@@ -123,9 +92,8 @@ export default function LandingPage({ slugOverride }: LandingPageProps) {
     })),
   };
 
-  const whatsappMessage = encodeURIComponent(
-    `Hello A TO Z Properties! I am looking for rental options for "${pageData.h1}". Please share available verified properties.`
-  );
+  const whatsappText = `Hello A TO Z Properties! I am looking for rental options for "${pageData.h1}". Please share available verified properties.`;
+  const whatsappHref = buildWhatsAppUrl(whatsappText);
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col font-sans">
@@ -306,7 +274,7 @@ export default function LandingPage({ slugOverride }: LandingPageProps) {
                 </p>
                 <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
                   <a
-                    href={`https://wa.me/${MAIN_PHONE.replace("+", "")}?text=${whatsappMessage}`}
+                    href={whatsappHref}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="w-full sm:w-auto"
@@ -344,11 +312,11 @@ export default function LandingPage({ slugOverride }: LandingPageProps) {
                 {/* Standard Contact details */}
                 <p className="text-sm font-semibold text-accent pt-1">
                   Call / WhatsApp:{" "}
-                  <a href={`tel:${MAIN_PHONE}`} className="underline hover:text-white">
+                  <a href={formatTelHref(MAIN_PHONE)} className="underline hover:text-white">
                     {MAIN_PHONE_DISPLAY}
                   </a>
                   {" · Also: "}
-                  <a href={`tel:${SECONDARY_PHONE}`} className="underline hover:text-white">
+                  <a href={formatTelHref(SECONDARY_PHONE)} className="underline hover:text-white">
                     {SECONDARY_PHONE_DISPLAY}
                   </a>
                 </p>
@@ -364,7 +332,7 @@ export default function LandingPage({ slugOverride }: LandingPageProps) {
                   </Button>
                 </Link>
                 <a
-                  href={`https://wa.me/${MAIN_PHONE.replace("+", "")}?text=${whatsappMessage}`}
+                  href={whatsappHref}
                   target="_blank"
                   rel="noopener noreferrer"
                 >

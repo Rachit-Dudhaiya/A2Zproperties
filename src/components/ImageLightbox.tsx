@@ -1,437 +1,430 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { motion, AnimatePresence } from "framer-motion";
-import { X, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, RotateCcw } from "lucide-react";
-import { getCloudinaryVariant } from "@/lib/images";
+import useEmblaCarousel from "embla-carousel-react";
+import Autoplay from "embla-carousel-autoplay";
+import { ChevronLeft, ChevronRight, X, ZoomIn, ZoomOut } from "lucide-react";
 
-export interface ImageLightboxProps {
-  images: string[];
-  initialIndex?: number;
-  isOpen: boolean;
-  onClose: () => void;
-  title?: string;
+export interface LightboxImage {
+  id: string;
+  url: string;
+  alt: string;
 }
 
-const clamp = (val: number, min: number, max: number) => Math.min(Math.max(val, min), max);
+export interface ImageLightboxProps {
+  title: string;
+  images: LightboxImage[];
+  initialIndex: number;
+  isOpen: boolean;
+  onClose: () => void;
+  enableAutoplay?: boolean;
+}
+
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 3;
+const ZOOM_STEP = 0.5;
+
+const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 
 export const ImageLightbox: React.FC<ImageLightboxProps> = ({
+  title,
   images,
-  initialIndex = 0,
+  initialIndex,
   isOpen,
   onClose,
-  title = "Property Photo",
+  enableAutoplay = false,
 }) => {
-  const [currentIndex, setCurrentIndex] = useState(initialIndex);
-  const [zoom, setZoom] = useState(1);
-  const [panX, setPanX] = useState(0);
-  const [panY, setPanY] = useState(0);
-  const [isPanning, setIsPanning] = useState(false);
+  const safeInitialIndex = useMemo(() => {
+    if (!images.length) return 0;
+    return clamp(initialIndex, 0, images.length - 1);
+  }, [initialIndex, images.length]);
 
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const imgRef = useRef<HTMLImageElement | null>(null);
-  const lastPosRef = useRef<{ x: number; y: number } | null>(null);
-  const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
-  const pinchStartDistRef = useRef<number | null>(null);
-  const pinchStartZoomRef = useRef<number>(1);
-  const lastTapRef = useRef<number>(0);
-  const thumbsContainerRef = useRef<HTMLDivElement | null>(null);
+  const [currentIndex, setCurrentIndex] = useState<number>(safeInitialIndex);
+  const [zoom, setZoom] = useState<number>(MIN_ZOOM);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [isDraggingPan, setIsDraggingPan] = useState<boolean>(false);
 
-  // Sync index when initialIndex changes or modal opens
-  useEffect(() => {
-    if (isOpen) {
-      setCurrentIndex(initialIndex);
-      setZoom(1);
-      setPanX(0);
-      setPanY(0);
-    }
-  }, [isOpen, initialIndex]);
+  const zoomRef = useRef<number>(MIN_ZOOM);
+  zoomRef.current = zoom;
 
-  // Lock body scroll while open
+  const panDragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const lastTapRef = useRef<{ time: number; x: number; y: number }>({ time: 0, x: 0, y: 0 });
+
+  const autoplayPlugin = useMemo(
+    () =>
+      enableAutoplay
+        ? [
+            Autoplay({
+              delay: 3500,
+              stopOnInteraction: true,
+              stopOnMouseEnter: true,
+            }),
+          ]
+        : [],
+    [enableAutoplay]
+  );
+
+  const [mainViewportRef, mainApi] = useEmblaCarousel(
+    {
+      loop: true,
+      startIndex: safeInitialIndex,
+      watchDrag: () => zoomRef.current === MIN_ZOOM,
+    },
+    autoplayPlugin
+  );
+
+  const [thumbsViewportRef, thumbsApi] = useEmblaCarousel({
+    containScroll: "keepSnaps",
+    dragFree: true,
+  });
+
+  const resetZoom = useCallback(() => {
+    setZoom(MIN_ZOOM);
+    setPan({ x: 0, y: 0 });
+    setIsDraggingPan(false);
+    panDragStartRef.current = null;
+  }, []);
+
+  // Lock background body scroll while modal is open
   useEffect(() => {
     if (!isOpen) return;
-    const origOverflow = document.body.style.overflow;
+    const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
-      document.body.style.overflow = origOverflow;
+      document.body.style.overflow = prevOverflow;
     };
   }, [isOpen]);
 
-  // Reset zoom & pan on slide change
+  // Sync initialIndex whenever modal opens or initialIndex changes
   useEffect(() => {
-    setZoom(1);
-    setPanX(0);
-    setPanY(0);
-  }, [currentIndex]);
-
-  // Warm the nearby full-size images before the user navigates to them.
-  useEffect(() => {
-    if (!isOpen || images.length <= 1) return;
-
-    const nearbyIndexes = [
-      currentIndex,
-      (currentIndex + 1) % images.length,
-      (currentIndex - 1 + images.length) % images.length,
-    ];
-
-    nearbyIndexes.forEach((index) => {
-      const preloader = new window.Image();
-      preloader.decoding = "async";
-      preloader.fetchPriority = index === currentIndex ? "high" : "auto";
-      preloader.src = getCloudinaryVariant(images[index], 1200);
-    });
-  }, [currentIndex, images, isOpen]);
-
-  // Auto scroll active thumbnail into view
-  useEffect(() => {
-    if (!isOpen || !thumbsContainerRef.current) return;
-    const activeThumb = thumbsContainerRef.current.children[currentIndex] as HTMLElement;
-    if (activeThumb) {
-      activeThumb.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+    if (!isOpen) return;
+    setCurrentIndex(safeInitialIndex);
+    resetZoom();
+    if (mainApi) {
+      mainApi.scrollTo(safeInitialIndex, true);
     }
-  }, [currentIndex, isOpen]);
+    if (thumbsApi) {
+      thumbsApi.scrollTo(safeInitialIndex, true);
+    }
+  }, [isOpen, safeInitialIndex, mainApi, thumbsApi, resetZoom]);
 
-  const handlePrev = useCallback(() => {
-    if (images.length <= 1) return;
-    setCurrentIndex((prev) => (prev - 1 + images.length) % images.length);
-  }, [images.length]);
+  // Keep currentIndex, thumbnail strip, and zoom state synced with main carousel
+  const handleSelect = useCallback(() => {
+    if (!mainApi) return;
+    const selected = mainApi.selectedScrollSnap();
+    setCurrentIndex(selected);
+    resetZoom();
+    thumbsApi?.scrollTo(selected);
+  }, [mainApi, thumbsApi, resetZoom]);
 
-  const handleNext = useCallback(() => {
-    if (images.length <= 1) return;
-    setCurrentIndex((prev) => (prev + 1) % images.length);
-  }, [images.length]);
+  useEffect(() => {
+    if (!mainApi) return;
+    mainApi.on("select", handleSelect);
+    mainApi.on("reInit", handleSelect);
+    return () => {
+      mainApi.off("select", handleSelect);
+      mainApi.off("reInit", handleSelect);
+    };
+  }, [mainApi, handleSelect]);
 
-  // Keyboard navigation: ESC, Left, Right, +, -
+  const scrollPrev = useCallback(() => {
+    mainApi?.scrollPrev();
+  }, [mainApi]);
+
+  const scrollNext = useCallback(() => {
+    mainApi?.scrollNext();
+  }, [mainApi]);
+
+  const handleThumbClick = useCallback(
+    (index: number) => {
+      mainApi?.scrollTo(index);
+    },
+    [mainApi]
+  );
+
+  const handleZoomIn = useCallback(() => {
+    setZoom((prev) => clamp(+(prev + ZOOM_STEP).toFixed(2), MIN_ZOOM, MAX_ZOOM));
+  }, []);
+
+  const handleZoomOut = useCallback(() => {
+    setZoom((prev) => {
+      const next = clamp(+(prev - ZOOM_STEP).toFixed(2), MIN_ZOOM, MAX_ZOOM);
+      if (next === MIN_ZOOM) {
+        setPan({ x: 0, y: 0 });
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleDoubleZoom = useCallback(() => {
+    setZoom((prev) => {
+      if (prev > MIN_ZOOM) {
+        setPan({ x: 0, y: 0 });
+        return MIN_ZOOM;
+      }
+      return 2;
+    });
+  }, []);
+
+  // Desktop keyboard shortcuts: Escape, ArrowLeft, ArrowRight
   useEffect(() => {
     if (!isOpen) return;
 
-    const handleKeyDown = (e: KeyboardEvent) => {
+    const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         onClose();
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
-        handlePrev();
+        scrollPrev();
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
-        handleNext();
-      } else if (e.key === "+" || e.key === "=") {
-        e.preventDefault();
-        setZoom((z) => Math.min(4, +(z + 0.5).toFixed(2)));
-      } else if (e.key === "-") {
-        e.preventDefault();
-        setZoom((z) => {
-          const next = Math.max(1, +(z - 0.5).toFixed(2));
-          if (next === 1) {
-            setPanX(0);
-            setPanY(0);
-          }
-          return next;
-        });
+        scrollNext();
       }
     };
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose, handlePrev, handleNext]);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, onClose, scrollPrev, scrollNext]);
 
-  const getMaxPan = useCallback(() => {
-    if (!containerRef.current || !imgRef.current) return { maxX: 0, maxY: 0 };
-    const rect = containerRef.current.getBoundingClientRect();
-    const maxX = Math.max(0, (rect.width * (zoom - 1)) / 2);
-    const maxY = Math.max(0, (rect.height * (zoom - 1)) / 2);
-    return { maxX, maxY };
-  }, [zoom]);
+  // Clamp pan within stage bounds based on current zoom
+  const clampPan = useCallback(
+    (nextX: number, nextY: number, activeZoom: number) => {
+      if (!stageRef.current || activeZoom <= MIN_ZOOM) return { x: 0, y: 0 };
+      const rect = stageRef.current.getBoundingClientRect();
+      const maxX = Math.max(0, (rect.width * (activeZoom - 1)) / 2);
+      const maxY = Math.max(0, (rect.height * (activeZoom - 1)) / 2);
+      return {
+        x: clamp(nextX, -maxX, maxX),
+        y: clamp(nextY, -maxY, maxY),
+      };
+    },
+    []
+  );
 
-  // Touch handlers: pinch-zoom, swipe, double-tap
-  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length === 2) {
-      // Pinch start
-      const t1 = e.touches[0];
-      const t2 = e.touches[1];
-      const dist = Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
-      pinchStartDistRef.current = dist;
-      pinchStartZoomRef.current = zoom;
-      return;
-    }
-
-    if (e.touches.length === 1) {
-      const now = Date.now();
-      const t = e.touches[0];
-
-      // Double-tap to zoom
-      if (now - lastTapRef.current < 300) {
-        lastTapRef.current = 0;
-        setZoom((prev) => {
-          if (prev > 1) {
-            setPanX(0);
-            setPanY(0);
-            return 1;
-          }
-          return 2.5;
-        });
-        return;
-      }
-      lastTapRef.current = now;
-
-      touchStartRef.current = { x: t.clientX, y: t.clientY, time: now };
-      if (zoom > 1) {
-        lastPosRef.current = { x: t.clientX, y: t.clientY };
-        setIsPanning(true);
-      }
-    }
+  // Panning when zoomed > 1x (desktop mouse & mobile single-finger drag)
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (zoom <= MIN_ZOOM) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setIsDraggingPan(true);
+    panDragStartRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      panX: pan.x,
+      panY: pan.y,
+    };
   };
 
-  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length === 2 && pinchStartDistRef.current !== null) {
-      // Pinch move
-      const t1 = e.touches[0];
-      const t2 = e.touches[1];
-      const dist = Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
-      const scale = dist / pinchStartDistRef.current;
-      const targetZoom = clamp(pinchStartZoomRef.current * scale, 1, 4);
-      setZoom(+targetZoom.toFixed(2));
-      if (targetZoom === 1) {
-        setPanX(0);
-        setPanY(0);
-      }
-      return;
-    }
-
-    if (e.touches.length === 1 && zoom > 1 && lastPosRef.current) {
-      // Pan when zoomed
-      const t = e.touches[0];
-      const dx = t.clientX - lastPosRef.current.x;
-      const dy = t.clientY - lastPosRef.current.y;
-      lastPosRef.current = { x: t.clientX, y: t.clientY };
-      const { maxX, maxY } = getMaxPan();
-      setPanX((px) => clamp(px + dx, -maxX, maxX));
-      setPanY((py) => clamp(py + dy, -maxY, maxY));
-    }
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isDraggingPan || !panDragStartRef.current || zoom <= MIN_ZOOM) return;
+    const dx = e.clientX - panDragStartRef.current.x;
+    const dy = e.clientY - panDragStartRef.current.y;
+    setPan(clampPan(panDragStartRef.current.panX + dx, panDragStartRef.current.panY + dy, zoom));
   };
 
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isDraggingPan) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    setIsDraggingPan(false);
+    panDragStartRef.current = null;
+  };
+
+  // Mobile double-tap toggle between 1x and 2x
   const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
-    pinchStartDistRef.current = null;
-    setIsPanning(false);
-    lastPosRef.current = null;
+    if (e.changedTouches.length !== 1) return;
+    const touch = e.changedTouches[0];
+    const now = Date.now();
+    const dt = now - lastTapRef.current.time;
+    const dist = Math.hypot(touch.clientX - lastTapRef.current.x, touch.clientY - lastTapRef.current.y);
 
-    if (zoom === 1 && touchStartRef.current && e.changedTouches.length > 0) {
-      const t = e.changedTouches[0];
-      const dx = t.clientX - touchStartRef.current.x;
-      const dy = t.clientY - touchStartRef.current.y;
-      const dt = Date.now() - touchStartRef.current.time;
-      touchStartRef.current = null;
-
-      // Horizontal swipe threshold
-      if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.3 && dt < 400) {
-        if (dx < 0) {
-          handleNext();
-        } else {
-          handlePrev();
-        }
-      }
+    if (dt > 0 && dt < 300 && dist < 24) {
+      e.preventDefault();
+      lastTapRef.current = { time: 0, x: 0, y: 0 };
+      toggleDoubleZoom();
+      return;
     }
+
+    lastTapRef.current = { time: now, x: touch.clientX, y: touch.clientY };
   };
 
   if (!isOpen || images.length === 0) return null;
 
-  const currentImage = images[currentIndex];
-  const highResSrc = getCloudinaryVariant(currentImage, 1200);
-
   return createPortal(
-    (
-    <AnimatePresence>
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        transition={{ duration: 0.2 }}
-        className="fixed inset-0 z-50 bg-black/95 backdrop-blur-md flex flex-col select-none touch-none"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Fullscreen photo gallery"
-      >
-        {/* Top Header Bar */}
-        <div className="flex items-center justify-between px-4 py-3 bg-black/60 border-b border-white/10 text-white z-30">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="font-display font-bold text-sm sm:text-base truncate max-w-[180px] sm:max-w-md">
-              {title}
-            </span>
-            <span className="px-2.5 py-0.5 rounded-full bg-white/15 text-white/90 text-xs font-mono font-semibold tracking-wide">
-              {currentIndex + 1} / {images.length}
-            </span>
-          </div>
+    <div
+      className="fixed inset-0 z-50 flex flex-col bg-black/95 text-white select-none backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${title} image gallery`}
+    >
+      {/* Top Bar */}
+      <header className="flex items-center justify-between gap-3 px-3 py-3 sm:px-6 border-b border-white/10 bg-black/60 shrink-0 z-20">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <h2 className="text-sm sm:text-base font-semibold truncate">{title}</h2>
+          <span className="shrink-0 rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-mono font-medium text-white/90">
+            {currentIndex + 1} / {images.length}
+          </span>
+        </div>
 
-          <div className="flex items-center gap-1 sm:gap-2">
-            {/* Zoom Controls */}
-            <div className="hidden sm:flex items-center gap-1 mr-2 px-2 py-1 rounded-lg bg-white/10">
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.min(4, +(z + 0.5).toFixed(2)))}
-                className="p-1 rounded hover:bg-white/20 text-white/90 hover:text-white transition-colors"
-                title="Zoom in (+)"
-                aria-label="Zoom in"
-              >
-                <ZoomIn className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setZoom((z) => {
-                    const next = Math.max(1, +(z - 0.5).toFixed(2));
-                    if (next === 1) {
-                      setPanX(0);
-                      setPanY(0);
-                    }
-                    return next;
-                  });
-                }}
-                className="p-1 rounded hover:bg-white/20 text-white/90 hover:text-white transition-colors"
-                title="Zoom out (-)"
-                aria-label="Zoom out"
-              >
-                <ZoomOut className="h-4 w-4" />
-              </button>
-              {zoom > 1 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setZoom(1);
-                    setPanX(0);
-                    setPanY(0);
-                  }}
-                  className="p-1 rounded hover:bg-white/20 text-white/90 hover:text-white transition-colors"
-                  title="Reset zoom"
-                  aria-label="Reset zoom"
-                >
-                  <RotateCcw className="h-4 w-4" />
-                </button>
-              )}
-              <span className="text-[11px] font-mono text-white/70 ml-1">
-                {Math.round(zoom * 100)}%
-              </span>
-            </div>
-
-            {/* Visible Close Button */}
+        <div className="flex items-center gap-2 shrink-0">
+          {/* Desktop Zoom Controls */}
+          <div className="hidden sm:flex items-center gap-1 rounded-full bg-white/10 px-2 py-1 border border-white/10">
             <button
               type="button"
-              onClick={onClose}
-              className="p-2 sm:p-2.5 rounded-full bg-white/15 hover:bg-white/25 active:scale-95 text-white transition-all focus:outline-none focus:ring-2 focus:ring-accent"
-              aria-label="Close lightbox (ESC)"
-              title="Close (ESC)"
+              onClick={handleZoomOut}
+              disabled={zoom <= MIN_ZOOM}
+              aria-label="Zoom out"
+              title="Zoom out"
+              className="p-1.5 rounded-full hover:bg-white/15 disabled:opacity-40 disabled:pointer-events-none transition-colors"
             >
-              <X className="h-5 w-5 sm:h-6 sm:w-6" />
+              <ZoomOut className="h-4 w-4" />
             </button>
+
+            <button
+              type="button"
+              onClick={resetZoom}
+              aria-label="Reset zoom to 100%"
+              title="Reset zoom (100%)"
+              className="min-w-[3.25rem] px-1.5 py-0.5 rounded-full text-xs font-mono font-medium hover:bg-white/15 transition-colors text-center"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+
+            <button
+              type="button"
+              onClick={handleZoomIn}
+              disabled={zoom >= MAX_ZOOM}
+              aria-label="Zoom in"
+              title="Zoom in"
+              className="p-1.5 rounded-full hover:bg-white/15 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+            >
+              <ZoomIn className="h-4 w-4" />
+            </button>
+          </div>
+
+          {/* Close Button (All devices) */}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close gallery"
+            title="Close (Esc)"
+            className="p-2 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 transition-all focus:outline-none focus:ring-2 focus:ring-white/60"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+      </header>
+
+      {/* Main Image Area (Embla Main Carousel) */}
+      <div ref={stageRef} className="relative flex-1 min-h-0 w-full overflow-hidden">
+        <div
+          ref={mainViewportRef}
+          className="h-full w-full overflow-hidden"
+          onTouchEnd={handleTouchEnd}
+        >
+          <div className="flex h-full">
+            {images.map((image, index) => {
+              const isActive = index === currentIndex;
+              return (
+                <div
+                  key={image.id}
+                  className="flex-[0_0_100%] min-w-0 h-full flex items-center justify-center p-0 sm:p-6 overflow-hidden"
+                  onDoubleClick={toggleDoubleZoom}
+                  onPointerDown={isActive ? handlePointerDown : undefined}
+                  onPointerMove={isActive ? handlePointerMove : undefined}
+                  onPointerUp={isActive ? handlePointerUp : undefined}
+                  onPointerCancel={isActive ? handlePointerUp : undefined}
+                  style={{
+                    touchAction: isActive && zoom > MIN_ZOOM ? "none" : "pan-y",
+                    cursor: isActive && zoom > MIN_ZOOM ? (isDraggingPan ? "grabbing" : "grab") : "default",
+                  }}
+                >
+                  <img
+                    src={image.url}
+                    alt={image.alt}
+                    draggable={false}
+                    loading={Math.abs(index - currentIndex) <= 1 ? "eager" : "lazy"}
+                    decoding="async"
+                    className="object-contain max-h-full max-w-full select-none"
+                    style={
+                      isActive
+                        ? {
+                            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+                            transition: isDraggingPan ? "none" : "transform 180ms cubic-bezier(0.2, 0, 0.2, 1)",
+                          }
+                        : undefined
+                    }
+                  />
+                </div>
+              );
+            })}
           </div>
         </div>
 
-        {/* Main Image Stage */}
-        <div
-          ref={containerRef}
-          className="relative flex-1 min-h-0 w-full overflow-hidden"
-          onTouchStart={handleTouchStart}
-          onTouchMove={handleTouchMove}
-          onTouchEnd={handleTouchEnd}
-          onDoubleClick={() => {
-            setZoom((prev) => {
-              if (prev > 1) {
-                setPanX(0);
-                setPanY(0);
-                return 1;
-              }
-              return 2.5;
-            });
-          }}
-        >
-          {/* Main Photo */}
-          <div className="absolute inset-0 flex items-center justify-center p-2 sm:p-4">
-            <img
-              ref={imgRef}
-              src={highResSrc}
-              alt={`${title} - image ${currentIndex + 1}`}
-              className="block h-auto max-h-full max-w-full object-contain pointer-events-auto select-none transition-transform duration-75"
-              style={{
-                transform: `translate3d(${panX}px, ${panY}px, 0px) scale(${zoom})`,
-                transformOrigin: "center center",
-                transition: isPanning ? "none" : "transform 150ms cubic-bezier(0.2, 0, 0.2, 1)",
-              }}
-              onError={(event) => {
-                if (event.currentTarget.src !== currentImage) {
-                  event.currentTarget.src = currentImage;
-                }
-              }}
-              draggable={false}
-              loading="eager"
-              fetchPriority="high"
-              decoding="async"
-            />
-          </div>
-
-          {/* Left Arrow Button */}
-          {images.length > 1 && (
+        {/* Desktop Edge Navigation Arrows */}
+        {images.length > 1 && (
+          <>
             <button
               type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                handlePrev();
-              }}
-              className="absolute left-3 sm:left-5 top-1/2 -translate-y-1/2 p-2.5 sm:p-3.5 rounded-full bg-black/60 hover:bg-black/85 text-white border border-white/20 backdrop-blur-md transition-all shadow-xl active:scale-95 z-30 focus:outline-none focus:ring-2 focus:ring-accent"
-              aria-label="Previous photo (Left arrow)"
-              title="Previous photo"
+              onClick={scrollPrev}
+              aria-label="Previous image"
+              title="Previous (Left arrow)"
+              className="hidden sm:flex items-center justify-center absolute left-4 top-1/2 -translate-y-1/2 h-11 w-11 rounded-full bg-black/60 hover:bg-black/85 border border-white/20 text-white shadow-lg transition-all active:scale-95 z-20 focus:outline-none focus:ring-2 focus:ring-white/60"
             >
               <ChevronLeft className="h-6 w-6" />
             </button>
-          )}
 
-          {/* Right Arrow Button */}
-          {images.length > 1 && (
             <button
               type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                handleNext();
-              }}
-              className="absolute right-3 sm:right-5 top-1/2 -translate-y-1/2 p-2.5 sm:p-3.5 rounded-full bg-black/60 hover:bg-black/85 text-white border border-white/20 backdrop-blur-md transition-all shadow-xl active:scale-95 z-30 focus:outline-none focus:ring-2 focus:ring-accent"
-              aria-label="Next photo (Right arrow)"
-              title="Next photo"
+              onClick={scrollNext}
+              aria-label="Next image"
+              title="Next (Right arrow)"
+              className="hidden sm:flex items-center justify-center absolute right-4 top-1/2 -translate-y-1/2 h-11 w-11 rounded-full bg-black/60 hover:bg-black/85 border border-white/20 text-white shadow-lg transition-all active:scale-95 z-20 focus:outline-none focus:ring-2 focus:ring-white/60"
             >
               <ChevronRight className="h-6 w-6" />
             </button>
-          )}
-        </div>
+          </>
+        )}
+      </div>
 
-        {/* Bottom Thumbnail Strip */}
-        {images.length > 1 && (
-          <div className="bg-black/80 border-t border-white/10 px-3 py-2.5 z-30">
-            <div
-              ref={thumbsContainerRef}
-              className="flex items-center gap-2 overflow-x-auto max-w-full py-1 scrollbar-thin scrollbar-thumb-white/20"
-            >
-              {images.map((img, idx) => (
-                <button
-                  key={`${img}-${idx}`}
-                  type="button"
-                  onClick={() => setCurrentIndex(idx)}
-                  className={`relative flex-none h-12 w-16 sm:h-14 sm:w-20 rounded-lg overflow-hidden border-2 transition-all ${
-                    idx === currentIndex
-                      ? "border-accent ring-2 ring-accent/40 scale-105"
-                      : "border-white/20 opacity-60 hover:opacity-100 hover:border-white/50"
-                  }`}
-                  aria-label={`View photo ${idx + 1}`}
-                >
-                  <img
-                    src={getCloudinaryVariant(img, 160)}
-                    alt={`Thumbnail ${idx + 1}`}
-                    className="w-full h-full object-cover"
-                    loading="lazy"
-                  />
-                </button>
-              ))}
+      {/* Bottom Thumbnail Strip (Second Embla Carousel) */}
+      {images.length > 1 && (
+        <div className="shrink-0 border-t border-white/10 bg-black/80 px-3 py-2.5 sm:px-6 z-20">
+          <div ref={thumbsViewportRef} className="overflow-hidden w-full">
+            <div className="flex gap-2">
+              {images.map((image, index) => {
+                const isActive = index === currentIndex;
+                return (
+                  <button
+                    key={`thumb-${image.id}`}
+                    type="button"
+                    onClick={() => handleThumbClick(index)}
+                    aria-label={`View image ${index + 1}`}
+                    aria-current={isActive ? "true" : undefined}
+                    className={`flex-[0_0_auto] h-12 w-16 sm:h-14 sm:w-20 rounded-lg overflow-hidden border-2 transition-all focus:outline-none focus:ring-2 focus:ring-white/70 ${
+                      isActive
+                        ? "border-white opacity-100"
+                        : "border-transparent opacity-50 hover:opacity-80"
+                    }`}
+                  >
+                    <img
+                      src={image.url}
+                      alt={image.alt}
+                      width={80}
+                      height={56}
+                      draggable={false}
+                      loading="lazy"
+                      className="h-full w-full object-cover select-none"
+                    />
+                  </button>
+                );
+              })}
             </div>
           </div>
-        )}
-      </motion.div>
-    </AnimatePresence>
-    ),
+        </div>
+      )}
+    </div>,
     document.body
   );
 };

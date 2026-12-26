@@ -26,3 +26,14 @@ export function buildCloudinarySrcSet(url: string, widths = [320, 480, 640, 1024
 
   return widths.map((w) => `${getCloudinaryVariant(url, w)} ${w}w`).join(", ");
 }
+
+/**
+ * Converts string image URLs into LightboxImage objects with optimized gallery URLs.
+ */
+export function toLightboxImages(urls: string[], title = "Property Photo") {
+  return (urls || []).map((url, idx) => ({
+    id: `${idx}-${url}`,
+    url: getCloudinaryVariant(url, 1400),
+    alt: `${title} - photo ${idx + 1}`,
+  }));
+}

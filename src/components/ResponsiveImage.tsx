@@ -132,7 +132,7 @@ export const ResponsiveImage: React.FC<ResponsiveImageProps> = ({
           alt={alt}
           loading={priority ? "eager" : loadingProp || "lazy"}
           decoding={priority ? "sync" : decodingProp || "async"}
-          fetchPriority={priority ? "high" : "auto"}
+          {...({ fetchpriority: priority ? "high" : "auto" } as any)}
           onLoad={handleLoad}
           onError={handleError}
           style={objectPosition ? { objectPosition } : undefined}

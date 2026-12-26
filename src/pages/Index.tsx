@@ -31,36 +31,20 @@ import Footer from "@/components/Footer";
 import { Carousel, CarouselContent, CarouselItem, CarouselNext, CarouselPrevious, type CarouselApi } from "@/components/ui/carousel";
 import PropertyCard from "@/components/PropertyCard";
 import {
-  PHONE_NUMBER,
-  MAIN_PHONE,
-  MAIN_PHONE_DISPLAY,
-  SECONDARY_PHONE,
-  SECONDARY_PHONE_DISPLAY,
-  cleanListingText,
-  toTitleCase,
+  GOOGLE_MAPS_CID_URL,
+  GOOGLE_REVIEW_URL,
 } from "@/lib/data";
-import heroBg from "@/assets/hero-bg.jpg";
-import { db, getIdToken } from "@/integrations/firebase/client";
-import { collection, addDoc, serverTimestamp, query, where, getDocs, orderBy } from "firebase/firestore";
+import { buildWhatsAppUrl } from "@/lib/whatsapp";
+import { notifyAdmin, submitAppsScriptWebhook } from "@/lib/notifications";
+import { getAreaLandingUrl, getPropertyImages, isPropertyUnavailable } from "@/lib/properties";
+import { useProperties } from "@/hooks/useProperties";
+import { db } from "@/integrations/firebase/client";
+import { collection, addDoc, serverTimestamp } from "firebase/firestore";
 import Autoplay from "embla-carousel-autoplay";
 import { isValidPhone } from "@/lib/validation";
 import SkeletonCard from "@/components/SkeletonCard";
 import { fadeUp, staggerContainer } from "@/lib/motion";
 import SEO from "@/components/SEO";
-
-function getAreaLandingUrl(areaName: string): string {
-  const lower = (areaName || "").toLowerCase();
-  if (lower.includes("mavdi")) return "/rent-mavdi";
-  if (lower.includes("150")) return "/rent-150-feet-ring-road";
-  if (lower.includes("goverdhan")) return "/rent-goverdhan-chowk";
-  if (lower.includes("nana mava")) return "/rent-nana-mava";
-  if (lower.includes("kalawad")) return "/rent-kalawad-road";
-  if (lower.includes("race course")) return "/rent-race-course";
-  if (lower.includes("university")) return "/rent-university-road";
-  if (lower.includes("raiya")) return "/rent-raiya-road";
-  if (lower.includes("amin marg")) return "/rent-amin-marg";
-  return `/flats-for-rent-rajkot`;
-}
 
 const REAL_GOOGLE_REVIEWS = [
   {
@@ -146,14 +130,34 @@ const REAL_GOOGLE_REVIEWS = [
 const Index = () => {
   const { toast } = useToast();
   const navigate = useNavigate();
-  const [featured, setFeatured] = useState<any[]>([]);
-  const [featuredLoading, setFeaturedLoading] = useState(true);
-  const [allDbProperties, setAllDbProperties] = useState<any[]>([]);
-  const [availableLocations, setAvailableLocations] = useState<string[]>([]);
-  const [stats, setStats] = useState<{ properties: number | null; locations: number | null }>({
-    properties: null,
-    locations: null,
-  });
+  const { data: allDbProperties = [], isLoading: featuredLoading } = useProperties();
+
+  const featured = useMemo(
+    () =>
+      allDbProperties.filter(
+        (p) =>
+          !isPropertyUnavailable(p) &&
+          (p.is_featured === true || p.is_featured === "true" || p.isFeatured === true)
+      ),
+    [allDbProperties]
+  );
+
+  const availableLocations = useMemo(() => {
+    const locationSet = new Set<string>();
+    allDbProperties.forEach((p) => {
+      const loc = (p.location || p.address || "").toString().trim();
+      if (loc) locationSet.add(loc);
+    });
+    return Array.from(locationSet).sort((a, b) => a.localeCompare(b));
+  }, [allDbProperties]);
+
+  const stats = useMemo(
+    () => ({
+      properties: allDbProperties.length > 0 ? allDbProperties.length : null,
+      locations: availableLocations.length > 0 ? availableLocations.length : null,
+    }),
+    [allDbProperties.length, availableLocations.length]
+  );
 
   // Search filter bar states (Default to "all" for dropdown)
   const [searchLocation, setSearchLocation] = useState("all");
@@ -256,61 +260,6 @@ const Index = () => {
       });
   }, []);
 
-  useEffect(() => {
-    const fetchFeatured = async () => {
-      if (!db) return;
-      setFeaturedLoading(true);
-      try {
-        // Query properties marked is_featured == true
-        const q = query(collection(db, "properties"), where("is_featured", "==", true));
-        const querySnapshot = await getDocs(q);
-        let propertiesList = querySnapshot.docs
-          .map((doc) => ({ id: doc.id, ...doc.data() }))
-          .filter((p: any) => p.is_featured === true || p.is_featured === "true" || p.isFeatured === true);
-
-        // Fallback scan if where query returns 0 (handles missing Firestore index or field naming variations)
-        if (propertiesList.length === 0) {
-          try {
-            const allSnap = await getDocs(collection(db, "properties"));
-            propertiesList = allSnap.docs
-              .map((doc) => ({ id: doc.id, ...doc.data() }))
-              .filter((p: any) => p.is_featured === true || p.is_featured === "true" || p.isFeatured === true);
-          } catch (e) {
-            console.warn("Fallback featured scan failed:", e);
-          }
-        }
-
-        const uniqueProperties = Array.from(new Map(propertiesList.map((p) => [p.id, p])).values());
-        setFeatured(uniqueProperties);
-      } catch (error) {
-        console.error("Error fetching featured properties from Firestore:", error);
-      } finally {
-        setFeaturedLoading(false);
-      }
-    };
-
-    const fetchStats = async () => {
-      if (!db) return;
-      try {
-        const querySnapshot = await getDocs(collection(db, "properties"));
-        const items = querySnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-        setAllDbProperties(items);
-        const locationSet = new Set<string>();
-        items.forEach((p: any) => {
-          const loc = (p.location || p.address || "").toString().trim();
-          if (loc) locationSet.add(loc);
-        });
-        setStats({ properties: items.length, locations: locationSet.size });
-        setAvailableLocations(Array.from(locationSet).sort((a, b) => a.localeCompare(b)));
-      } catch (error) {
-        console.error("Error fetching stats from Firestore:", error);
-      }
-    };
-
-    fetchFeatured();
-    fetchStats();
-  }, []);
-
   // Compute top Rajkot locations dynamically with real-time property counts
   const topRajkotLocations = useMemo(() => {
     const defaultAreas = [
@@ -337,8 +286,8 @@ const Index = () => {
         const pLoc = (p.location || p.address || "").toString().toLowerCase();
         return pLoc.includes(area.name.toLowerCase());
       });
-      const photoProp = matching.find((p) => (p.photos && p.photos.length > 0) || (p.images && p.images.length > 0));
-      const liveImage = photoProp?.photos?.[0] || photoProp?.images?.[0] || area.image;
+      const photoProp = matching.find((p) => getPropertyImages(p).length > 0);
+      const liveImage = (photoProp && getPropertyImages(photoProp)[0]) || area.image;
       return {
         name: area.name,
         count: matching.length > 0 ? `${matching.length} Propert${matching.length === 1 ? "y" : "ies"} Available` : "Verified Area",
@@ -361,12 +310,12 @@ const Index = () => {
     });
 
     const additionalAreas = Array.from(otherLocationsMap.entries()).map(([locName, props]) => {
-      const photoProp = props.find((p) => (p.photos && p.photos.length > 0) || (p.images && p.images.length > 0));
+      const photoProp = props.find((p) => getPropertyImages(p).length > 0);
       return {
         name: locName,
         count: `${props.length} Propert${props.length === 1 ? "y" : "ies"} Available`,
         rawCount: props.length,
-        image: photoProp?.photos?.[0] || photoProp?.images?.[0] || "https://images.unsplash.com/photo-1600585154340-be6161a56a0c?w=600&auto=format&fit=crop&q=80",
+        image: (photoProp && getPropertyImages(photoProp)[0]) || "https://images.unsplash.com/photo-1600585154340-be6161a56a0c?w=600&auto=format&fit=crop&q=80",
       };
     });
 
@@ -422,48 +371,13 @@ const Index = () => {
         createdAt: serverTimestamp(),
       });
 
-      try {
-        await addDoc(collection(db, "notifications"), {
-          type: "inquiry",
-          refId: docRef.id,
-          title: "New Inquiry",
-          message: `${quickForm.name.trim()} • ${quickForm.phone.trim()}`,
-          read: false,
-          createdAt: serverTimestamp(),
-        });
-        try {
-          const fnUrl = import.meta.env.VITE_FUNCTIONS_URL || "/api";
-          const token = await getIdToken();
-          const headers: Record<string, string> = { "Content-Type": "application/json" };
-          if (token) headers.Authorization = `Bearer ${token}`;
-          await fetch(`${fnUrl.replace(/\/$/, "")}/sendNotification`, {
-            method: "POST",
-            headers,
-            body: JSON.stringify({ type: "inquiry", refId: docRef.id, title: "New Inquiry", message: `${quickForm.name.trim()} • ${quickForm.phone.trim()}` }),
-          });
-        } catch (err) {
-          console.warn("sendNotification call failed", err);
-        }
-      } catch (err) {
-        console.warn("Failed to create notification", err);
-      }
-
-      try {
-        const webhookUrl = import.meta.env.VITE_APPS_SCRIPT_WEBHOOK_URL;
-        const webhookSecret = import.meta.env.VITE_APPS_SCRIPT_WEBHOOK_SECRET;
-        if (webhookUrl) {
-          await fetch(webhookUrl, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              ...(webhookSecret ? { "x-webhook-secret": webhookSecret } : {}),
-            },
-            body: JSON.stringify({ ...quickForm, submittedAt: new Date().toISOString() }),
-          });
-        }
-      } catch (err) {
-        console.warn("Apps Script webhook failed", err);
-      }
+      await notifyAdmin({
+        type: "inquiry",
+        refId: docRef.id,
+        title: "New Property Inquiry",
+        message: `${quickForm.name.trim()} • ${quickForm.phone.trim()}${quickForm.propertyType ? ` • ${quickForm.propertyType}` : ""}`,
+      });
+      await submitAppsScriptWebhook(quickForm);
 
       toast({ title: "Inquiry Submitted!", description: "Our property specialist will reach out within 2 hours." });
       setQuickForm({ name: "", phone: "", requirement: "", propertyType: "" });
@@ -509,10 +423,12 @@ const Index = () => {
       {/* 1. Full-Bleed Hero Section with Dark Emerald Overlay & Floating Glass Search Card */}
       <section className="relative min-h-[70dvh] md:min-h-[85dvh] flex items-center justify-center overflow-hidden pt-12 pb-24 md:pt-20 md:pb-32">
         <img
-          src={heroBg}
+          src="/hero-bg.jpg"
           alt="Luxury Architecture in Rajkot"
+          width={1920}
+          height={1088}
           className="absolute inset-0 w-full h-full object-cover object-[center_40%]"
-          fetchPriority="high"
+          {...({ fetchpriority: "high" } as any)}
           loading="eager"
           decoding="async"
         />
@@ -848,6 +764,8 @@ const Index = () => {
               <img
                 src={loc.image}
                 alt={loc.name}
+                width={600}
+                height={450}
                 className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-110 [@media(hover:none)]:group-hover:scale-100"
                 loading="lazy"
                 decoding="async"
@@ -893,7 +811,7 @@ const Index = () => {
             </p>
             <div className="mt-5 flex items-center justify-center">
               <a
-                href="https://g.page/r/CWfrmu67W3S4EBE/review"
+                href={GOOGLE_REVIEW_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center"
@@ -925,6 +843,8 @@ const Index = () => {
                         <img
                           src={t.avatar}
                           alt={t.name}
+                          width={40}
+                          height={40}
                           className="w-10 h-10 rounded-full object-cover border border-border/80 shadow-xs"
                           onError={(e) => {
                             e.currentTarget.style.display = "none";
@@ -978,7 +898,7 @@ const Index = () => {
                 <div className="mt-5 pt-3 border-t border-border/60 text-left flex items-center justify-between text-xs text-muted-foreground">
                   <span>Location: {t.location}</span>
                   <a
-                    href={t.reviewLink || "https://maps.google.com/?cid=13291349262997318503"}
+                    href={t.reviewLink || GOOGLE_MAPS_CID_URL}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-emerald-600 dark:text-emerald-400 hover:underline flex items-center gap-1 font-medium"
@@ -989,9 +909,6 @@ const Index = () => {
               </div>
             ))}
           </div>
-
-          {/* Requested reviewgrid embed target (maintained in DOM for embed script) */}
-          <div data-reviewgrid="3af6f16a-bc61-4b1a-8090-ee042c4eb512" className="hidden" aria-hidden="true" />
         </div>
       </section>
 
@@ -1011,7 +928,7 @@ const Index = () => {
               </Button>
             </Link>
             <a
-              href="https://wa.me/916353388626"
+              href={buildWhatsAppUrl("Hello A TO Z Properties, I am interested in property consultation.")}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center"

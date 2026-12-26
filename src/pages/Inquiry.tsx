@@ -23,7 +23,9 @@ import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import SEO from "@/components/SEO";
 import { MAIN_PHONE, MAIN_PHONE_DISPLAY, SECONDARY_PHONE, SECONDARY_PHONE_DISPLAY, OFFICE_ADDRESS, OFFICE_HOURS } from "@/lib/data";
-import { db, getIdToken } from "@/integrations/firebase/client";
+import { buildWhatsAppUrl, formatTelHref } from "@/lib/whatsapp";
+import { notifyAdmin, submitAppsScriptWebhook } from "@/lib/notifications";
+import { db } from "@/integrations/firebase/client";
 import { collection, addDoc, serverTimestamp } from "firebase/firestore";
 import { motion, AnimatePresence } from "framer-motion";
 import { isValidPhone } from "@/lib/validation";
@@ -34,6 +36,7 @@ const Inquiry = () => {
   const [loading, setLoading] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [submittedId, setSubmittedId] = useState("");
+  const [lastSubmitAt, setLastSubmitAt] = useState(0);
   const [errors, setErrors] = useState<{ name?: string; phone?: string }>({});
 
   const [form, setForm] = useState({
@@ -88,6 +91,12 @@ const Inquiry = () => {
       return;
     }
 
+    if (loading) return;
+    if (Date.now() - lastSubmitAt < 5000) {
+      toast({ title: "Please wait", description: "Your inquiry is already being processed." });
+      return;
+    }
+
     const nextErrors: { name?: string; phone?: string } = {};
     if (!form.name.trim()) nextErrors.name = "Name is required";
     if (!form.phone.trim()) nextErrors.phone = "Phone number is required";
@@ -99,6 +108,7 @@ const Inquiry = () => {
       return;
     }
 
+    setLastSubmitAt(Date.now());
     setLoading(true);
     try {
       let docRefId = "INQ-" + Math.floor(100000 + Math.random() * 900000);
@@ -117,31 +127,12 @@ const Inquiry = () => {
           });
           docRefId = docRef.id;
 
-          try {
-            await addDoc(collection(db, "notifications"), {
-              type: "inquiry",
-              refId: docRef.id,
-              title: "New Inquiry",
-              message: `${form.name.trim()} • ${form.phone.trim()}`,
-              read: false,
-              createdAt: serverTimestamp(),
-            });
-            try {
-              const fnUrl = import.meta.env.VITE_FUNCTIONS_URL || "/api";
-              const token = await getIdToken();
-              const headers: Record<string, string> = { "Content-Type": "application/json" };
-              if (token) headers.Authorization = `Bearer ${token}`;
-              await fetch(`${fnUrl.replace(/\/$/, '')}/sendNotification`, {
-                method: "POST",
-                headers,
-                body: JSON.stringify({ type: "inquiry", refId: docRef.id, title: "New Inquiry", message: `${form.name.trim()} • ${form.phone.trim()}` }),
-              });
-            } catch (e) {
-              console.warn("sendNotification call failed", e);
-            }
-          } catch (e) {
-            console.warn("Failed to create notification", e);
-          }
+          await notifyAdmin({
+            type: "inquiry",
+            refId: docRef.id,
+            title: "New Property Inquiry",
+            message: `${form.name.trim()} • ${form.phone.trim()}${form.location.trim() ? ` • ${form.location.trim()}` : ""}`,
+          });
         } catch (dbErr) {
           console.warn("Firestore lead saving warning, proceeding with lead confirmation:", dbErr);
         }
@@ -152,22 +143,7 @@ const Inquiry = () => {
       window.scrollTo({ top: 0, behavior: "smooth" });
       toast({ title: "Inquiry Submitted!", description: "Our property specialist will reach out within 2 hours." });
 
-      try {
-        const webhookUrl = import.meta.env.VITE_APPS_SCRIPT_WEBHOOK_URL;
-        const webhookSecret = import.meta.env.VITE_APPS_SCRIPT_WEBHOOK_SECRET;
-        if (webhookUrl) {
-          await fetch(webhookUrl, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              ...(webhookSecret ? { "x-webhook-secret": webhookSecret } : {}),
-            },
-            body: JSON.stringify({ ...form, submittedAt: new Date().toISOString() }),
-          });
-        }
-      } catch (err) {
-        console.warn("Apps Script webhook failed", err);
-      }
+      await submitAppsScriptWebhook(form);
     } catch (err: any) {
       toast({ title: "Submission Notice", description: String(err?.message || err), variant: "destructive" });
     } finally {
@@ -414,9 +390,7 @@ const Inquiry = () => {
                           <IndianRupee className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                           <Input
                             type="text"
-                            inputMode="numeric"
-                            pattern="[0-9]*"
-                            placeholder="e.g. 25000"
+                            placeholder="e.g. 25000 or ₹25,000"
                             value={form.budget}
                             onChange={(e) => handleChange("budget", e.target.value)}
                             className="pl-10 font-body h-11 text-base"
@@ -514,6 +488,10 @@ const Inquiry = () => {
                         </div>
                       </div>
 
+                      <p className="text-[11px] text-muted-foreground leading-relaxed">
+                        Privacy note: Your contact number is used solely by A TO Z Properties advisors to share matching listings via call or WhatsApp and is never published or sold to third parties.
+                      </p>
+
                       {/* Step 3 Action Buttons - Back to edit or Final Submit */}
                       <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-4 border-t border-border/40">
                         <Button
@@ -550,11 +528,11 @@ const Inquiry = () => {
           <p className="text-xs uppercase tracking-wider text-muted-foreground font-semibold">Prefer direct assistance?</p>
           <p className="text-base font-semibold text-foreground">
             Call / WhatsApp:{" "}
-            <a href={`tel:${MAIN_PHONE}`} className="text-primary hover:underline">{MAIN_PHONE_DISPLAY}</a>
+            <a href={formatTelHref(MAIN_PHONE)} className="text-primary hover:underline">{MAIN_PHONE_DISPLAY}</a>
             {" · "}
-            <a href={`https://wa.me/${MAIN_PHONE.replace("+", "")}`} target="_blank" rel="noopener noreferrer" className="text-emerald-600 hover:underline">WhatsApp</a>
+            <a href={buildWhatsAppUrl("Hello A TO Z Properties, I have a property requirement.")} target="_blank" rel="noopener noreferrer" className="text-emerald-600 hover:underline">WhatsApp</a>
             {" · Also: "}
-            <a href={`tel:${SECONDARY_PHONE}`} className="text-primary hover:underline">{SECONDARY_PHONE_DISPLAY}</a>
+            <a href={formatTelHref(SECONDARY_PHONE)} className="text-primary hover:underline">{SECONDARY_PHONE_DISPLAY}</a>
           </p>
           <p className="text-xs text-muted-foreground max-w-xl mx-auto">
             {OFFICE_ADDRESS} • Hours: {OFFICE_HOURS}

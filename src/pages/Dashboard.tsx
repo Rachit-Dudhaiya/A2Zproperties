@@ -48,7 +48,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import ContactMenu from "@/components/ContactMenu";
-import { onForegroundMessage, registerAdminFcmToken } from "@/integrations/firebase/fcm";
+import { registerAdminFcmToken, showDesktopNotification } from "@/integrations/firebase/fcm";
 import { auth, db } from "@/integrations/firebase/client";
 import {
   doc as fsDoc,
@@ -61,7 +61,11 @@ import {
   getDocs as fsGetDocs,
   writeBatch,
 } from "firebase/firestore";
-import { formatPrice } from "@/lib/data";
+import { BUSINESS_CITY, formatPrice } from "@/lib/data";
+import { getPropertyAvailabilityLabel, isPropertyUnavailable } from "@/lib/properties";
+import { PROPERTIES_QUERY_KEY } from "@/hooks/useProperties";
+import { resolveApiBaseUrl } from "@/lib/notifications";
+import { useQueryClient } from "@tanstack/react-query";
 import { generateGoogleCalendarUrl } from "@/lib/calendar";
 import { useAuth } from "@/hooks/useAuth";
 import DashboardSkeleton from "@/components/DashboardSkeleton";
@@ -79,6 +83,7 @@ const statusColors: Record<string, string> = {
 
 const Dashboard = () => {
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   const { isAdmin, user } = useAuth();
   const [properties, setProperties] = useState<any[]>([]);
   const [bookings, setBookings] = useState<any[]>([]);
@@ -92,26 +97,12 @@ const Dashboard = () => {
   const isMobile = useIsMobile();
 
   useEffect(() => {
-    if (typeof window !== "undefined" && (window as any).Notification && (window as any).Notification.requestPermission) {
-      (async () => {
-        try {
-          if ((await (window as any).Notification.requestPermission()) === "granted") {
-            await registerAdminFcmToken();
-          }
-        } catch (e) {
-          console.warn("FCM register failed", e);
-        }
-      })();
+    if (typeof window !== "undefined" && "Notification" in window && window.Notification.permission === "granted") {
+      registerAdminFcmToken(user?.id).catch((e) => console.warn("FCM register failed", e));
     }
+  }, [user?.id]);
 
-    const off = onForegroundMessage((payload: any) => {
-      try {
-        toast({ title: payload?.notification?.title || "Notification", description: payload?.notification?.body });
-      } catch (e) {
-        console.warn("Foreground message handler error", e);
-      }
-    });
-
+  useEffect(() => {
     if (!db) {
       toast({
         title: "Configuration error",
@@ -199,12 +190,35 @@ const Dashboard = () => {
       }
     );
 
+    let isInitialNotifSnap = true;
     const notifsQ = fsQuery(collection(db, "notifications"), fsOrderBy("createdAt", "desc"));
     const unsubNotifs = onSnapshot(
       notifsQ,
       (snap) => {
         const out: any[] = [];
         snap.forEach((d) => out.push({ id: d.id, ...d.data() }));
+        if (!isInitialNotifSnap) {
+          snap.docChanges().forEach((change) => {
+            if (change.type === "added") {
+              const data = change.doc.data() as any;
+              if (!data?.read) {
+                const title = data?.title || "New Alert";
+                const message = data?.message || "Check the Alerts tab for details.";
+                toast({
+                  title,
+                  description: message,
+                });
+                void showDesktopNotification({
+                  title,
+                  body: message,
+                  url: "/dashboard",
+                  tag: data?.refId ? `${data?.type || "alert"}-${data.refId}` : `notif-${change.doc.id}`,
+                });
+              }
+            }
+          });
+        }
+        isInitialNotifSnap = false;
         setNotifications(out);
         if (!initialLoadStatus.notifications) {
           initialLoadStatus.notifications = true;
@@ -247,7 +261,6 @@ const Dashboard = () => {
       unsubInquiries();
       unsubNotifs();
       unsubRoles();
-      if (typeof off === "function") off();
     };
   }, [toast]);
 
@@ -255,6 +268,7 @@ const Dashboard = () => {
     if (!confirm("Are you sure you want to delete this property?")) return;
     try {
       await deleteDoc(fsDoc(db, "properties", id));
+      await queryClient.invalidateQueries({ queryKey: PROPERTIES_QUERY_KEY });
       toast({ title: "Property removed from database" });
     } catch (err: any) {
       toast({ title: "Error", description: String(err?.message || err), variant: "destructive" });
@@ -353,8 +367,8 @@ const Dashboard = () => {
     try {
       const token = await auth?.currentUser?.getIdToken();
       if (!token) throw new Error("Missing auth token");
-      const fnUrl = import.meta.env.VITE_FUNCTIONS_URL || "/api";
-      const resp = await fetch(`${fnUrl.replace(/\/$/, "")}/deleteUser`, {
+      const fnUrl = resolveApiBaseUrl();
+      const resp = await fetch(`${fnUrl}/deleteUser`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -408,6 +422,8 @@ const Dashboard = () => {
                   <img
                     src={image}
                     alt={title}
+                    width={32}
+                    height={32}
                     className="w-8 h-8 rounded-lg object-cover shrink-0 border border-border"
                     loading="lazy"
                     decoding="async"
@@ -555,6 +571,73 @@ const Dashboard = () => {
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
+              {typeof window !== "undefined" && "Notification" in window && window.Notification.permission === "granted" && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-11 px-4 text-xs font-medium"
+                  onClick={async () => {
+                    const shown = await showDesktopNotification({
+                      title: "New Site Visit Booking",
+                      body: "Test alert • A TO Z Properties notifications are active",
+                      url: "/dashboard",
+                    });
+                    if (!shown) {
+                      toast({
+                        title: "Desktop alert unavailable",
+                        description: "Verify site notifications are allowed in Chrome settings.",
+                        variant: "destructive",
+                      });
+                    }
+                  }}
+                >
+                  <Bell className="h-4 w-4 mr-2 text-emerald-600" /> Test Alert
+                </Button>
+              )}
+              {typeof window !== "undefined" && "Notification" in window && window.Notification.permission !== "granted" && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-11 px-4 text-xs font-medium"
+                  onClick={async () => {
+                    if (!window.isSecureContext) {
+                      toast({
+                        title: "HTTPS or localhost required for Push",
+                        description:
+                          "Browsers block push permissions on plain HTTP LAN addresses (like http://10.14.x.x). Open on https:// or http://localhost:8080 to enable push. Live alerts in the Alerts tab still work here.",
+                        variant: "destructive",
+                      });
+                      return;
+                    }
+                    if (window.Notification.permission === "denied") {
+                      toast({
+                        title: "Blocked in browser settings",
+                        description:
+                          "Click the site-info icon next to the URL -> Site settings -> Notifications -> Allow, then reload.",
+                        variant: "destructive",
+                      });
+                      return;
+                    }
+                    try {
+                      const perm = await window.Notification.requestPermission();
+                      if (perm === "granted") {
+                        await registerAdminFcmToken(user?.id);
+                        toast({ title: "Push notifications enabled" });
+                      } else {
+                        toast({
+                          title: "Notifications not enabled",
+                          description: "Allow notifications in browser site settings to receive background push alerts.",
+                          variant: "destructive",
+                        });
+                      }
+                    } catch (e) {
+                      toast({ title: "Could not enable push alerts", description: String(e), variant: "destructive" });
+                    }
+                  }}
+                >
+                  <Bell className="h-4 w-4 mr-2 text-accent" /> Enable Push Alerts
+                </Button>
+              )}
               <Link to="/add-property">
                 <Button className="h-11 px-6 bg-accent text-accent-foreground font-semibold shadow-md">
                   <Plus className="h-4 w-4 mr-2" /> Add Property
@@ -653,6 +736,19 @@ const Dashboard = () => {
                 >
                   <Users className="h-4 w-4 mr-2" />
                   Users ({userRoles.length})
+                </TabsTrigger>
+
+                <TabsTrigger
+                  value="alerts"
+                  className="rounded-xl px-4 py-2.5 text-xs sm:text-sm font-semibold data-[state=active]:bg-primary data-[state=active]:text-primary-foreground transition-all"
+                >
+                  <Bell className="h-4 w-4 mr-2" />
+                  Alerts ({notifications.length})
+                  {notifications.filter((n) => !n.read).length > 0 && (
+                    <span className="ml-2 bg-purple-600 text-white text-[10px] font-bold rounded-full px-2 py-0.5">
+                      {notifications.filter((n) => !n.read).length}
+                    </span>
+                  )}
                 </TabsTrigger>
               </TabsList>
             </div>
@@ -1216,10 +1312,10 @@ const Dashboard = () => {
                         <div className="flex items-start justify-between gap-3">
                           <div>
                             <div className="font-semibold text-foreground text-sm">{p.title}</div>
-                            <div className="text-xs text-muted-foreground">{p.location || "Palitana"}</div>
+                            <div className="text-xs text-muted-foreground">{p.location || BUSINESS_CITY}</div>
                           </div>
                           <Badge variant="outline" className="text-xs font-semibold">
-                            {p.status || "For Rent"}
+                            {isPropertyUnavailable(p) ? getPropertyAvailabilityLabel(p) : p.status || "For Rent"}
                           </Badge>
                         </div>
                         <div className="text-accent font-bold text-sm">{formatPrice(p.price)}</div>
@@ -1278,8 +1374,14 @@ const Dashboard = () => {
                               {p.price ? formatPrice(p.price) : "Contact for price"}
                             </td>
                             <td className="p-4">
-                              <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 text-xs font-medium">
-                                {p.status || "For Rent"}
+                              <Badge
+                                className={`text-xs font-medium ${
+                                  isPropertyUnavailable(p)
+                                    ? "bg-rose-100 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
+                                    : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                                }`}
+                              >
+                                {isPropertyUnavailable(p) ? getPropertyAvailabilityLabel(p) : p.status || "For Rent"}
                               </Badge>
                             </td>
                             <td className="p-4 text-right">
@@ -1421,6 +1523,76 @@ const Dashboard = () => {
                       </tbody>
                     </table>
                   </div>
+                )}
+              </div>
+            </TabsContent>
+
+            {/* TAB 5: ALERTS / NOTIFICATIONS */}
+            <TabsContent value="alerts" className="space-y-4">
+              <div className="bg-card rounded-3xl border border-border shadow-sm overflow-hidden p-4 sm:p-6 space-y-3">
+                {notifications.length === 0 ? (
+                  <div className="p-8 text-center text-muted-foreground text-sm">
+                    No alerts or notifications yet.
+                  </div>
+                ) : (
+                  notifications.map((n) => (
+                    <div
+                      key={n.id}
+                      className={`rounded-2xl border border-border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        !n.read ? "bg-purple-50/40 dark:bg-purple-950/15 ring-1 ring-purple-400/30" : "bg-background"
+                      }`}
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <Badge variant="outline" className="text-[11px] uppercase">
+                            {n.type || "alert"}
+                          </Badge>
+                          <span className="font-semibold text-sm text-foreground">{n.title || "Notification"}</span>
+                          {!n.read && (
+                            <span className="px-2 py-0.5 rounded-full bg-purple-600 text-white text-[10px] font-bold">
+                              New
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-muted-foreground">{n.message || "-"}</p>
+                        <p className="text-[11px] text-muted-foreground">{formatTimestamp(n.createdAt)}</p>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {!n.read && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-8 px-3 text-xs"
+                            onClick={async () => {
+                              try {
+                                await updateDoc(fsDoc(db, "notifications", n.id), { read: true });
+                              } catch (err: any) {
+                                toast({ title: "Error", description: String(err?.message || err), variant: "destructive" });
+                              }
+                            }}
+                          >
+                            <Check className="h-3.5 w-3.5 mr-1" /> Mark Read
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-8 px-2 text-destructive hover:bg-destructive/10"
+                          onClick={async () => {
+                            try {
+                              await deleteDoc(fsDoc(db, "notifications", n.id));
+                            } catch (err: any) {
+                              toast({ title: "Error", description: String(err?.message || err), variant: "destructive" });
+                            }
+                          }}
+                          title="Delete notification"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </div>
+                  ))
                 )}
               </div>
             </TabsContent>

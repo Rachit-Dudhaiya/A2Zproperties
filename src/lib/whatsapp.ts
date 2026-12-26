@@ -1,12 +1,24 @@
-const WHATSAPP_BOOKING_NUMBER = "6353388626";
+import { MAIN_PHONE } from "@/lib/data";
 
-const toWaNumber = (raw: string) => {
+export const toWaNumber = (raw: string = MAIN_PHONE) => {
   const digits = (raw || "").replace(/\D/g, "");
   const noLeadingZero = digits.replace(/^0+/, "");
 
   if (noLeadingZero.length === 10) return `91${noLeadingZero}`;
   if (noLeadingZero.length === 12 && noLeadingZero.startsWith("91")) return noLeadingZero;
   return noLeadingZero;
+};
+
+export const formatTelHref = (raw: string = MAIN_PHONE) => {
+  const wa = toWaNumber(raw);
+  return wa ? `tel:+${wa}` : "";
+};
+
+export const buildWhatsAppUrl = (text?: string, rawPhone: string = MAIN_PHONE) => {
+  const phone = toWaNumber(rawPhone);
+  if (!phone) return "";
+  const base = `https://wa.me/${phone}`;
+  return text ? `${base}?text=${encodeURIComponent(text)}` : base;
 };
 
 export interface WhatsAppBookingPayload {
@@ -46,9 +58,8 @@ export const buildBookingWhatsAppMessage = (payload: WhatsAppBookingPayload) => 
 
 export const openBookingWhatsApp = (payload: WhatsAppBookingPayload) => {
   if (typeof window === "undefined") return false;
-  const phone = toWaNumber(WHATSAPP_BOOKING_NUMBER);
-  const text = encodeURIComponent(buildBookingWhatsAppMessage(payload));
-  const url = `https://wa.me/${phone}?text=${text}`;
+  const url = buildWhatsAppUrl(buildBookingWhatsAppMessage(payload));
+  if (!url) return false;
   const opened = window.open(url, "_blank", "noopener,noreferrer");
   return Boolean(opened);
 };

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { buildWhatsAppUrl } from "@/lib/whatsapp";
 
 const WhatsAppIcon = ({ className = "w-7 h-7 flex-shrink-0" }: { className?: string }) => (
   <svg
@@ -13,14 +14,15 @@ const WhatsAppIcon = ({ className = "w-7 h-7 flex-shrink-0" }: { className?: str
 );
 
 const WhatsAppButton = () => {
-  const phoneNumber = "916353388626";
-  const whatsappUrl = `https://wa.me/${phoneNumber}?text=Hello%20A%20TO%20Z%20Properties%2C%20I%20am%20interested%20in%20property%20consultation.`;
+  const whatsappUrl = buildWhatsAppUrl(
+    "Hello A TO Z Properties, I am interested in property consultation."
+  );
   const [isHovered, setIsHovered] = useState(false);
 
   return (
     <div
-      className="fixed bottom-6 right-6 z-[9999] pointer-events-auto"
-      style={{ position: "fixed", bottom: "1.5rem", right: "1.5rem", zIndex: 9999 }}
+      className="fixed bottom-6 right-6 z-40 pointer-events-auto"
+      style={{ position: "fixed", bottom: "1.5rem", right: "1.5rem" }}
       aria-label="Quick WhatsApp assistance"
     >
       <a
@@ -32,13 +34,8 @@ const WhatsAppButton = () => {
         className="group relative flex items-center bg-[#25D366] hover:bg-[#20ba5a] text-white p-3.5 sm:p-4 rounded-full shadow-2xl hover:shadow-[#25D366]/40 transition-all duration-300 hover:scale-105 active:scale-95 focus:outline-none focus-visible:ring-4 focus-visible:ring-emerald-400"
         aria-label="Chat with A TO Z Properties on WhatsApp"
       >
-        {/* Soft pulse aura */}
         <span className="absolute inset-0 rounded-full bg-[#25D366] opacity-35 animate-ping pointer-events-none" />
-
-        {/* WhatsApp Icon */}
         <WhatsAppIcon />
-
-        {/* Expandable text like old */}
         <span
           className={`overflow-hidden transition-all duration-300 ease-in-out whitespace-nowrap text-sm font-semibold tracking-wide ${
             isHovered ? "max-w-xs ml-2.5 pr-1.5 opacity-100" : "max-w-0 opacity-0"
@@ -51,4 +48,4 @@ const WhatsAppButton = () => {
   );
 };
 
-export default WhatsAppButton;
+export default WhatsAppButton;

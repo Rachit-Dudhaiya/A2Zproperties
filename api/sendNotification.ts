@@ -127,16 +127,30 @@ export default async function handler(req: any, res: any) {
       ),
     };
 
+    const resolvedTitle =
+      title || (type === "booking" ? "New Site Visit Booking" : type === "inquiry" ? "New Property Inquiry" : "Notification");
+
     const payload: admin.messaging.MulticastMessage = {
       tokens,
       notification: {
-        title: title || (type === "booking" ? "New Booking" : type === "inquiry" ? "New Inquiry" : "Notification"),
+        title: resolvedTitle,
         body: message,
+      },
+      webpush: {
+        notification: {
+          title: resolvedTitle,
+          body: message,
+          icon: "https://www.atozproperties.co.in/az-logo-clean.png",
+          badge: "https://www.atozproperties.co.in/az-logo-clean.png",
+        },
+        fcmOptions: {
+          link: "/dashboard",
+        },
       },
       data: stringData,
     };
 
-    const result = await admin.messaging().sendMulticast(payload);
+    const result = await admin.messaging().sendEachForMulticast(payload);
 
     // Cleanup invalid/expired tokens so they don't accumulate.
     const invalidTokens: string[] = [];

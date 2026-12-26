@@ -7,8 +7,7 @@ import { AuthProvider, useAuth } from "@/hooks/useAuth";
 import ScrollToTop from "@/components/ScrollToTop";
 import "react-loading-skeleton/dist/skeleton.css";
 import { SkeletonTheme } from "react-loading-skeleton";
-import { generateFirebaseToken } from "./integrations/firebase/client";
-import { onForegroundMessage } from "./integrations/firebase/fcm";
+import { onForegroundMessage, showDesktopNotification } from "./integrations/firebase/fcm";
 import WhatsAppButton from "@/components/WhatsAppButton";
 import Loader from "@/components/Loader";
 import WebsitePreloader from "@/components/WebsitePreloader";
@@ -155,8 +154,18 @@ const AnimatedRoutes = () => {
 const App = () => {
   useEffect(() => {
     const unsubscribe = onForegroundMessage((payload) => {
-      if (payload?.notification?.body) {
-        toast(payload.notification.body);
+      const title = payload?.notification?.title || "A TO Z Properties";
+      const body = payload?.notification?.body || "";
+      const tag =
+        payload?.data?.refId ? `${payload?.data?.type || "alert"}-${payload.data.refId}` : undefined;
+      if (body || payload?.notification?.title) {
+        toast(title, body ? { description: body } : undefined);
+        void showDesktopNotification({
+          title,
+          body,
+          url: payload?.data?.link || "/dashboard",
+          tag,
+        });
       }
     });
     return () => {
@@ -169,7 +178,7 @@ const App = () => {
       <TooltipProvider>
         <WebsitePreloader />
         <Sonner />
-        <BrowserRouter>
+        <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <ScrollToTop />
           <AuthProvider>
             <SkeletonTheme baseColor="#fdfdfd" highlightColor="#667ea0">

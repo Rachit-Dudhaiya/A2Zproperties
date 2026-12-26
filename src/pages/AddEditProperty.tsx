@@ -26,7 +26,10 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
-import { db, storage } from "@/integrations/firebase/client";
+import { db, getStorageInstance } from "@/integrations/firebase/client";
+import { useQueryClient } from "@tanstack/react-query";
+import { PROPERTIES_QUERY_KEY } from "@/hooks/useProperties";
+import { resolveApiBaseUrl } from "@/lib/notifications";
 import uploadImageToCloudinary from "@/lib/cloudinary";
 import {
   collection,
@@ -43,10 +46,14 @@ const defaultForm = {
   title: "",
   type: "Flat",
   status: "For Sale",
+  availability_status: "available",
+  last_verified: "",
   listed_by: "ATOZ PROPERTIES",
   furnishing: "-",
   bachelors_allowed: "-",
   price: 0,
+  deposit: "",
+  brokerage: "",
   area: 0,
   bedrooms: 0,
   bathrooms: 0,
@@ -70,6 +77,7 @@ const defaultForm = {
 const AddEditProperty = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { toast } = useToast();
   const [form, setForm] = useState({ ...defaultForm });
   const [featureInput, setFeatureInput] = useState("");
@@ -97,10 +105,14 @@ const AddEditProperty = () => {
               title: d.title || "",
               type: d.type || "Flat",
               status: d.status || "For Sale",
+              availability_status: d.availability_status || "available",
+              last_verified: d.last_verified || "",
               listed_by: d.listed_by || "ATOZ PROPERTIES",
               furnishing: d.furnishing ?? "-",
               bachelors_allowed: d.bachelors_allowed ?? d.bachelorsAllowed ?? "-",
               price: d.price || 0,
+              deposit: d.deposit ?? d.security_deposit ?? "",
+              brokerage: d.brokerage || "",
               area: d.area || 0,
               bedrooms: d.bedrooms || 0,
               bathrooms: d.bathrooms || 0,
@@ -131,6 +143,7 @@ const AddEditProperty = () => {
   }, [id]);
 
   const uploadToFirebase = async (file: File) => {
+    const storage = await getStorageInstance();
     if (!storage) throw new Error("Firebase Storage not configured");
     const path = `properties/${Date.now()}_${file.name}`;
     const fileStorageRef = storageRef(storage, path);
@@ -180,13 +193,7 @@ const AddEditProperty = () => {
         }
 
         if (!uploadedUrl) {
-          const inferredLocal =
-            typeof window !== "undefined" &&
-            window.location &&
-            (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")
-              ? `${window.location.protocol}//${window.location.hostname}:3000`
-              : undefined;
-          const fnUrl = (import.meta.env.VITE_FUNCTIONS_URL || inferredLocal || "/api").replace(/\/$/, "");
+          const fnUrl = resolveApiBaseUrl();
           const url = `${fnUrl}/uploadImage`;
 
           uploadedUrl = await new Promise<string>(async (resolve, reject) => {
@@ -296,7 +303,11 @@ const AddEditProperty = () => {
       furnishing: (form as any).furnishing || "-",
       bachelors_allowed: isCommercial ? "-" : ((form as any).bachelors_allowed || "-"),
       status: form.status,
+      availability_status: form.availability_status || "available",
+      last_verified: form.last_verified || null,
       price: form.price,
+      deposit: form.deposit !== "" ? form.deposit : null,
+      brokerage: form.brokerage?.trim() || null,
       area: form.area || null,
       bedrooms: isCommercial ? null : (form.bedrooms || null),
       bathrooms: isCommercial ? null : (form.bathrooms || null),
@@ -342,6 +353,7 @@ const AddEditProperty = () => {
         await addDoc(col, { ...payload, createdAt: serverTimestamp() });
         toast({ title: "New Property Published Successfully!" });
       }
+      await queryClient.invalidateQueries({ queryKey: PROPERTIES_QUERY_KEY });
       navigate("/dashboard");
     } catch (err: any) {
       console.error("Failed to save property:", err);
@@ -515,6 +527,56 @@ const AddEditProperty = () => {
                     value={form.area || ""}
                     onChange={(e) => setForm({ ...form, area: Number(e.target.value) })}
                     placeholder="e.g. 1250"
+                    className="h-11"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-foreground">Availability Status</Label>
+                  <Select
+                    value={form.availability_status}
+                    onValueChange={(v) => setForm({ ...form, availability_status: v })}
+                  >
+                    <SelectTrigger className="h-11">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="available">Available</SelectItem>
+                      <SelectItem value="rented">Rented Out</SelectItem>
+                      <SelectItem value="sold">Sold Out</SelectItem>
+                      <SelectItem value="unavailable">Unavailable</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-foreground">Last Verified Date</Label>
+                  <Input
+                    type="date"
+                    value={form.last_verified}
+                    onChange={(e) => setForm({ ...form, last_verified: e.target.value })}
+                    className="h-11"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-foreground">Security Deposit (₹)</Label>
+                  <Input
+                    value={form.deposit}
+                    onChange={(e) => setForm({ ...form, deposit: e.target.value })}
+                    placeholder="e.g. 30000"
+                    className="h-11"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-foreground">Brokerage / Fee Terms</Label>
+                  <Input
+                    value={form.brokerage}
+                    onChange={(e) => setForm({ ...form, brokerage: e.target.value })}
+                    placeholder="e.g. 1 Month Rent"
                     className="h-11"
                   />
                 </div>
@@ -701,7 +763,7 @@ const AddEditProperty = () => {
                       setForm({ ...form, location: e.target.value });
                       if (errors.location) setErrors((prev) => ({ ...prev, location: undefined }));
                     }}
-                    placeholder="e.g. Station Road, Palitana"
+                    placeholder="e.g. Mavdi / 150 Feet Ring Road, Rajkot"
                     className={`h-11 ${errors.location ? "border-destructive" : ""}`}
                   />
                   {errors.location && <p className="text-xs text-destructive">{errors.location}</p>}
@@ -788,7 +850,7 @@ const AddEditProperty = () => {
                       key={i}
                       className="relative w-36 h-24 rounded-2xl overflow-hidden border border-border group bg-muted shadow-sm"
                     >
-                      <img src={src} alt={`Property image ${i + 1}`} className="w-full h-full object-cover" />
+                      <img src={src} alt={`Property image ${i + 1}`} width={144} height={96} className="w-full h-full object-cover" />
                       <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
                         <button
                           type="button"
@@ -827,7 +889,7 @@ const AddEditProperty = () => {
                       key={`tmp-${i}`}
                       className="w-36 h-24 rounded-2xl overflow-hidden border-2 border-dashed border-primary/50 relative bg-muted"
                     >
-                      <img src={src} alt="Uploading preview" className="w-full h-full object-cover opacity-60" />
+                      <img src={src} alt="Uploading preview" width={144} height={96} className="w-full h-full object-cover opacity-60" />
                       <div className="absolute inset-0 flex items-center justify-center">
                         <RefreshCw className="h-5 w-5 animate-spin text-primary" />
                       </div>

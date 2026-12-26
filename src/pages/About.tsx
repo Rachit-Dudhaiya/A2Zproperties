@@ -98,7 +98,7 @@ export default function About() {
             </p>
 
             <p className="text-muted-foreground font-body text-sm sm:text-base leading-relaxed">
-              We changed that standard by inspecting every single property, verifying landlord paperwork, and providing assisted site visits. Today, our footprint covers gated family bungalows on Kalawad Road,University road ,Mavdi area and prime corporate offices on 150 Feet Ring Road.
+              We changed that standard by inspecting every single property, verifying landlord paperwork, and providing assisted site visits. Today, our footprint covers gated family bungalows on Kalawad Road, University Road, Mavdi area and prime corporate offices on 150 Feet Ring Road.
             </p>
 
             <div className="pt-2 flex items-center gap-6">
@@ -127,6 +127,8 @@ export default function About() {
                   <img
                     src="https://images.unsplash.com/photo-1600585154340-be6161a56a0c?w=600&auto=format&fit=crop&q=80"
                     alt="Modern Villa in Rajkot"
+                    width={600}
+                    height={800}
                     className="absolute inset-0 w-full h-full object-cover hover:scale-105 [@media(hover:none)]:hover:scale-100 transition-transform duration-500"
                     loading="lazy"
                     decoding="async"
@@ -136,6 +138,8 @@ export default function About() {
                   <img
                     src="https://images.unsplash.com/photo-1545324418-cc1a3fa10c00?w=600&auto=format&fit=crop&q=80"
                     alt="Apartment Corridor"
+                    width={600}
+                    height={450}
                     className="absolute inset-0 w-full h-full object-cover hover:scale-105 [@media(hover:none)]:hover:scale-100 transition-transform duration-500"
                     loading="lazy"
                     decoding="async"
@@ -147,6 +151,8 @@ export default function About() {
                   <img
                     src="https://images.unsplash.com/photo-1497366216548-37526070297c?w=600&auto=format&fit=crop&q=80"
                     alt="Corporate Office rajkot"
+                    width={600}
+                    height={450}
                     className="absolute inset-0 w-full h-full object-cover hover:scale-105 [@media(hover:none)]:hover:scale-100 transition-transform duration-500"
                     loading="lazy"
                     decoding="async"
@@ -156,6 +162,8 @@ export default function About() {
                   <img
                     src="https://images.unsplash.com/photo-1512917774080-9991f1c4c750?w=600&auto=format&fit=crop&q=80"
                     alt="Architectural Luxury Interior"
+                    width={600}
+                    height={800}
                     className="absolute inset-0 w-full h-full object-cover hover:scale-105 [@media(hover:none)]:hover:scale-100 transition-transform duration-500"
                     loading="lazy"
                     decoding="async"

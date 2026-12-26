@@ -70,6 +70,8 @@ const Navbar = () => {
               <img
                 src="/az-logo-clean.png"
                 alt="A TO Z Properties"
+                width={418}
+                height={322}
                 className="h-10 sm:h-11 w-auto max-w-full object-contain transition-transform duration-300 group-hover:scale-105 filter drop-shadow-[0_2px_6px_rgba(0,0,0,0.3)]"
                 onError={() => setLogoError(true)}
               />

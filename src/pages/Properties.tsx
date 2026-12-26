@@ -1,77 +1,103 @@
-import { useState, useEffect, useMemo, useDeferredValue } from "react";
+import { useState, useEffect, useMemo, useDeferredValue, useRef } from "react";
 import { useSearchParams, Link } from "react-router-dom";
 import {
   Search,
   SlidersHorizontal,
-  X,
   RotateCcw,
   Building,
   ArrowUpDown,
-  Home,
-  Check,
   Filter,
-  Phone,
   MapPin,
+  ChevronRight,
+  ChevronLeft,
+  Check,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import PropertyCard from "@/components/PropertyCard";
-import { db } from "@/integrations/firebase/client";
-import { collection, query as fsQuery, orderBy as fsOrderBy, onSnapshot } from "firebase/firestore";
 import SkeletonCard from "@/components/SkeletonCard";
-import { motion, AnimatePresence } from "framer-motion";
 import SEO from "@/components/SEO";
-import { MAIN_PHONE, MAIN_PHONE_DISPLAY, SECONDARY_PHONE, SECONDARY_PHONE_DISPLAY, VISIT_CHARGE } from "@/lib/data";
+import { VISIT_CHARGE } from "@/lib/data";
+import { matchesPropertyFilters, sortProperties } from "@/lib/properties";
+import { useProperties } from "@/hooks/useProperties";
 
 const Properties = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [allProperties, setAllProperties] = useState<any[]>([]);
-  const [search, setSearch] = useState(searchParams.get("search") || "");
+  const { data: allProperties = [], isLoading: loading } = useProperties();
+
+  const [search, setSearch] = useState(searchParams.get("search") || searchParams.get("q") || "");
   const [typeFilter, setTypeFilter] = useState(searchParams.get("type") || "all");
   const [locationFilter, setLocationFilter] = useState(searchParams.get("location") || "all");
   const [statusFilter, setStatusFilter] = useState(searchParams.get("status") || "all");
   const [budgetFilter, setBudgetFilter] = useState(searchParams.get("budget") || "all");
-  const [sortBy, setSortBy] = useState("featured");
-  const [loading, setLoading] = useState(true);
+  const [bhkFilter, setBhkFilter] = useState(searchParams.get("bhk") || "all");
+  const [furnishingFilter, setFurnishingFilter] = useState(searchParams.get("furnishing") || "all");
+  const [availabilityFilter, setAvailabilityFilter] = useState(searchParams.get("availability") || "all");
+  const [sortBy, setSortBy] = useState(searchParams.get("sort") || "featured");
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
+  const [mobileLocationPickerOpen, setMobileLocationPickerOpen] = useState(false);
+  const [locationQuery, setLocationQuery] = useState("");
+  const mobileSheetRef = useRef<HTMLDivElement | null>(null);
   const deferredSearch = useDeferredValue(search);
 
+  // Sync URL search params if navigated from outside (e.g. Hero Search or 404 search)
   useEffect(() => {
-    const col = collection(db, "properties");
-    const q = fsQuery(col, fsOrderBy("createdAt", "desc"));
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const out: any[] = [];
-        snap.forEach((d) => out.push({ id: d.id, ...d.data() }));
-        setAllProperties(out);
-        setTimeout(() => {
-          setLoading(false);
-        }, 300);
-      },
-      (err) => {
-        console.error("Properties listener error:", err);
-        setLoading(false);
-      }
-    );
-    return () => unsub();
-  }, []);
-
-  // Sync URL search params if changed from outside
-  useEffect(() => {
-    const urlSearch = searchParams.get("search");
+    const urlSearch = searchParams.get("search") ?? searchParams.get("q");
     const urlType = searchParams.get("type");
     const urlLocation = searchParams.get("location");
+    const urlStatus = searchParams.get("status");
     const urlBudget = searchParams.get("budget");
+    const urlBhk = searchParams.get("bhk");
+    const urlFurnishing = searchParams.get("furnishing");
+    const urlAvailability = searchParams.get("availability");
+    const urlSort = searchParams.get("sort");
+
     if (urlSearch !== null) setSearch(urlSearch);
     if (urlType !== null) setTypeFilter(urlType);
     if (urlLocation !== null) setLocationFilter(urlLocation);
+    if (urlStatus !== null) setStatusFilter(urlStatus);
     if (urlBudget !== null) setBudgetFilter(urlBudget);
+    if (urlBhk !== null) setBhkFilter(urlBhk);
+    if (urlFurnishing !== null) setFurnishingFilter(urlFurnishing);
+    if (urlAvailability !== null) setAvailabilityFilter(urlAvailability);
+    if (urlSort !== null) setSortBy(urlSort);
   }, [searchParams]);
+
+  // Keep shareable URL query parameters in sync with active filters
+  useEffect(() => {
+    const params = new URLSearchParams();
+    if (deferredSearch.trim()) params.set("search", deferredSearch.trim());
+    if (typeFilter !== "all") params.set("type", typeFilter);
+    if (locationFilter !== "all") params.set("location", locationFilter);
+    if (statusFilter !== "all") params.set("status", statusFilter);
+    if (budgetFilter !== "all") params.set("budget", budgetFilter);
+    if (bhkFilter !== "all") params.set("bhk", bhkFilter);
+    if (furnishingFilter !== "all") params.set("furnishing", furnishingFilter);
+    if (availabilityFilter !== "all") params.set("availability", availabilityFilter);
+    if (sortBy !== "featured") params.set("sort", sortBy);
+
+    const nextStr = params.toString();
+    const currStr = searchParams.toString();
+    if (nextStr !== currStr) {
+      setSearchParams(params, { replace: true });
+    }
+  }, [
+    deferredSearch,
+    typeFilter,
+    locationFilter,
+    statusFilter,
+    budgetFilter,
+    bhkFilter,
+    furnishingFilter,
+    availabilityFilter,
+    sortBy,
+    searchParams,
+    setSearchParams,
+  ]);
 
   const locationOptions = useMemo(() => {
     const uniq = new Set<string>();
@@ -82,14 +108,23 @@ const Properties = () => {
     return Array.from(uniq).sort((a, b) => a.localeCompare(b));
   }, [allProperties]);
 
+  const filteredLocationOptions = useMemo(() => {
+    const q = locationQuery.trim().toLowerCase();
+    if (!q) return locationOptions;
+    return locationOptions.filter((loc) => loc.toLowerCase().includes(q));
+  }, [locationOptions, locationQuery]);
+
   const resetAllFilters = () => {
     setSearch("");
     setTypeFilter("all");
     setLocationFilter("all");
     setStatusFilter("all");
     setBudgetFilter("all");
+    setBhkFilter("all");
+    setFurnishingFilter("all");
+    setAvailabilityFilter("all");
     setSortBy("featured");
-    setSearchParams({});
+    setSearchParams({}, { replace: true });
   };
 
   const activeFiltersCount = useMemo(() => {
@@ -99,106 +134,213 @@ const Properties = () => {
     if (locationFilter !== "all") count++;
     if (statusFilter !== "all") count++;
     if (budgetFilter !== "all") count++;
+    if (bhkFilter !== "all") count++;
+    if (furnishingFilter !== "all") count++;
+    if (availabilityFilter !== "all") count++;
     return count;
-  }, [search, typeFilter, locationFilter, statusFilter, budgetFilter]);
+  }, [search, typeFilter, locationFilter, statusFilter, budgetFilter, bhkFilter, furnishingFilter, availabilityFilter]);
 
   const filtered = useMemo(() => {
-    const q = deferredSearch.trim().toLowerCase();
-
-    const parsePrice = (p: any) => {
-      const raw = p?.price;
-      if (typeof raw === "number") return raw;
-      if (typeof raw === "string") {
-        const cleaned = raw.replace(/[^0-9.]/g, "");
-        const parsed = Number(cleaned);
-        return Number.isFinite(parsed) ? parsed : NaN;
-      }
-      return NaN;
-    };
-
-    const matchSearch = (p: any) => {
-      if (!q) return true;
-      const title = (p.title || "").toString().toLowerCase();
-      const loc = (p.location || "").toString().toLowerCase();
-      return title.includes(q) || loc.includes(q);
-    };
-
-    const matchType = (p: any) => {
-      if (typeFilter === "all") return true;
-      const t = (p.type || "").toString().toLowerCase();
-      const filterLower = typeFilter.toLowerCase();
-      if (filterLower === "residential" || filterLower === "flat") return /flat|residential|apartment|house|bhk|studio/.test(t);
-      if (filterLower === "commercial" || filterLower === "office") return /commercial|shop|office|retail/.test(t);
-      if (filterLower === "land" || filterLower === "plot") return /land|plot|site/.test(t);
-      if (filterLower === "bungalow") return /bungalow|villa|row house/.test(t);
-      return t.includes(filterLower);
-    };
-
-    const matchLocation = (p: any) => {
-      if (locationFilter === "all") return true;
-      const loc = (p.location || "").toString().trim().toLowerCase();
-      return loc === locationFilter.toLowerCase();
-    };
-
-    const matchStatus = (p: any) => {
-      if (statusFilter === "all") return true;
-      const s = (p.status || "").toString().toLowerCase();
-      const isSell = /sold|sell|sale/.test(s);
-      const isRent = /rent|rented|lease/.test(s);
-      if (statusFilter === "sale") return isSell;
-      if (statusFilter === "rent") return isRent;
-      return true;
-    };
-
-    const matchBudget = (p: any) => {
-      if (budgetFilter === "all") return true;
-      const price = parsePrice(p);
-      if (!Number.isFinite(price)) return false;
-
-      if (budgetFilter === "under-15000") return price <= 15000;
-      if (budgetFilter === "15000-30000") return price >= 15000 && price <= 30000;
-      if (budgetFilter === "30000-60000") return price >= 30000 && price <= 60000;
-      if (budgetFilter === "above-60000") return price >= 60000;
-
-      if (budgetFilter.endsWith("+")) {
-        const min = Number(budgetFilter.replace("+", ""));
-        return Number.isFinite(min) ? price >= min : true;
-      }
-
-      if (budgetFilter.includes("-")) {
-        const [minRaw, maxRaw] = budgetFilter.split("-");
-        const min = Number(minRaw);
-        const max = Number(maxRaw);
-        return price >= min && price <= max;
-      }
-
-      const limit = Number(budgetFilter);
-      return Number.isFinite(limit) ? price <= limit : true;
-    };
-
-    const matched = allProperties.filter(
-      (p) => matchSearch(p) && matchType(p) && matchLocation(p) && matchStatus(p) && matchBudget(p)
+    const matched = allProperties.filter((p) =>
+      matchesPropertyFilters(p, {
+        search: deferredSearch,
+        type: typeFilter,
+        location: locationFilter,
+        status: statusFilter,
+        budget: budgetFilter,
+        bhk: bhkFilter,
+        furnishing: furnishingFilter,
+        availability: availabilityFilter,
+      })
     );
+    return sortProperties(matched, sortBy);
+  }, [
+    allProperties,
+    deferredSearch,
+    typeFilter,
+    locationFilter,
+    statusFilter,
+    budgetFilter,
+    bhkFilter,
+    furnishingFilter,
+    availabilityFilter,
+    sortBy,
+  ]);
 
-    // Sorting
-    return [...matched].sort((a, b) => {
-      if (sortBy === "price_asc") {
-        return (parsePrice(a) || 0) - (parsePrice(b) || 0);
-      }
-      if (sortBy === "price_desc") {
-        return (parsePrice(b) || 0) - (parsePrice(a) || 0);
-      }
-      if (sortBy === "newest") {
-        const aTime = a.createdAt?.seconds || 0;
-        const bTime = b.createdAt?.seconds || 0;
-        return bTime - aTime;
-      }
-      // Default: featured first
-      const aFeatured = Boolean(a?.is_featured ?? a?.isFeatured);
-      const bFeatured = Boolean(b?.is_featured ?? b?.isFeatured);
-      return Number(bFeatured) - Number(aFeatured);
-    });
-  }, [allProperties, deferredSearch, typeFilter, locationFilter, statusFilter, budgetFilter, sortBy]);
+  const filterControls = (isMobileDrawer = false) => {
+    const selectContainer = isMobileDrawer ? mobileSheetRef.current : undefined;
+    return (
+    <div className="space-y-4">
+      <div className="space-y-1.5">
+        <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+          Keyword / Society
+        </label>
+        <div className="relative">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+          <Input
+            placeholder="e.g. 3 BHK, Garden View..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className={`pl-9 text-sm ${isMobileDrawer ? "h-11" : "h-10"}`}
+          />
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+          Listing Type
+        </label>
+        <div className="grid grid-cols-3 gap-1.5 p-1 bg-muted/60 rounded-xl">
+          {[
+            { value: "all", label: "All" },
+            { value: "rent", label: "For Rent" },
+            { value: "sale", label: "For Sale" },
+          ].map((tab) => (
+            <button
+              key={tab.value}
+              type="button"
+              onClick={() => setStatusFilter(tab.value)}
+              className={`rounded-lg text-xs font-semibold transition-all ${isMobileDrawer ? "py-2" : "py-1.5 px-2"} ${
+                statusFilter === tab.value
+                  ? "bg-card text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+          Category
+        </label>
+        <Select value={typeFilter} onValueChange={setTypeFilter}>
+          <SelectTrigger className={`text-sm ${isMobileDrawer ? "h-11" : "h-10"}`}>
+            <SelectValue placeholder="All Categories" />
+          </SelectTrigger>
+          <SelectContent container={selectContainer}>
+            <SelectItem value="all">All Categories</SelectItem>
+            <SelectItem value="residential">Residential Flats / Homes</SelectItem>
+            <SelectItem value="bungalow">Bungalows &amp; Villas</SelectItem>
+            <SelectItem value="commercial">Commercial Shops</SelectItem>
+            <SelectItem value="office">Corporate Offices</SelectItem>
+            <SelectItem value="land">Plots &amp; Land</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      <div className="space-y-1.5">
+        <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+          Zone / Area
+        </label>
+        {isMobileDrawer ? (
+          <button
+            type="button"
+            onClick={() => setMobileLocationPickerOpen(true)}
+            className="flex h-11 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm text-left hover:bg-muted/40 transition-colors"
+            aria-label="Choose Zone or Area"
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <MapPin className="h-4 w-4 text-accent shrink-0" />
+              <span className="truncate">
+                {locationFilter === "all"
+                  ? `All Neighborhoods (${locationOptions.length})`
+                  : locationFilter}
+              </span>
+            </span>
+            <ChevronRight className="h-4 w-4 opacity-60 shrink-0" />
+          </button>
+        ) : (
+          <Select value={locationFilter} onValueChange={setLocationFilter}>
+            <SelectTrigger className="text-sm h-10">
+              <SelectValue placeholder="All Neighborhoods" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Neighborhoods</SelectItem>
+              {locationOptions.map((loc) => (
+                <SelectItem key={loc} value={loc}>
+                  {loc}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+      </div>
+
+      <div className="space-y-1.5">
+        <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+          Budget Ceiling
+        </label>
+        <Select value={budgetFilter} onValueChange={setBudgetFilter}>
+          <SelectTrigger className={`text-sm ${isMobileDrawer ? "h-11" : "h-10"}`}>
+            <SelectValue placeholder="Any Price" />
+          </SelectTrigger>
+          <SelectContent container={selectContainer}>
+            <SelectItem value="all">Any Price</SelectItem>
+            <SelectItem value="under-15000">Under ₹15,000 / mo</SelectItem>
+            <SelectItem value="15000-30000">₹15,000 – ₹30,000 / mo</SelectItem>
+            <SelectItem value="30000-60000">₹30,000 – ₹60,000 / mo</SelectItem>
+            <SelectItem value="above-60000">₹60,000+ / mo</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <div className="space-y-1.5">
+          <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+            BHK
+          </label>
+          <Select value={bhkFilter} onValueChange={setBhkFilter}>
+            <SelectTrigger className={`text-sm ${isMobileDrawer ? "h-11" : "h-10"}`}>
+              <SelectValue placeholder="Any" />
+            </SelectTrigger>
+            <SelectContent container={selectContainer}>
+              <SelectItem value="all">Any</SelectItem>
+              <SelectItem value="1">1 BHK</SelectItem>
+              <SelectItem value="2">2 BHK</SelectItem>
+              <SelectItem value="3">3 BHK</SelectItem>
+              <SelectItem value="4+">4+ BHK</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+            Furnishing
+          </label>
+          <Select value={furnishingFilter} onValueChange={setFurnishingFilter}>
+            <SelectTrigger className={`text-sm ${isMobileDrawer ? "h-11" : "h-10"}`}>
+              <SelectValue placeholder="Any" />
+            </SelectTrigger>
+            <SelectContent container={selectContainer}>
+              <SelectItem value="all">Any</SelectItem>
+              <SelectItem value="furnished">Furnished</SelectItem>
+              <SelectItem value="semi-furnished">Semi-Furnished</SelectItem>
+              <SelectItem value="unfurnished">Unfurnished</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+          Availability
+        </label>
+        <Select value={availabilityFilter} onValueChange={setAvailabilityFilter}>
+          <SelectTrigger className={`text-sm ${isMobileDrawer ? "h-11" : "h-10"}`}>
+            <SelectValue placeholder="All Listings" />
+          </SelectTrigger>
+          <SelectContent container={selectContainer}>
+            <SelectItem value="all">All Listings</SelectItem>
+            <SelectItem value="available">Available Now Only</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+    </div>
+    );
+  };
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col">
@@ -209,7 +351,6 @@ const Properties = () => {
       />
       <Navbar />
 
-      {/* Header Banner */}
       <section className="bg-primary/95 dark:bg-card border-b border-primary-foreground/10 text-primary-foreground py-10">
         <div className="container mx-auto max-w-7xl px-4 sm:px-6">
           <div className="max-w-3xl">
@@ -228,17 +369,15 @@ const Properties = () => {
         </div>
       </section>
 
-      {/* Main Content Area: Sidebar + Grid */}
       <div className="container mx-auto max-w-7xl px-4 sm:px-6 py-8 flex-1">
-        {/* Top Control Bar (Mobile filter toggle + Result count + Sort dropdown) */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 pb-4 border-b border-border">
           <div className="flex items-center gap-3">
-            {/* Mobile Filter Button */}
             <Button
+              type="button"
               variant="outline"
               size="sm"
               onClick={() => setMobileFilterOpen(true)}
-              className="lg:hidden h-10 border-border text-foreground font-medium"
+              className="lg:hidden h-10 border-border text-foreground font-medium touch-manipulation"
             >
               <Filter className="h-4 w-4 mr-2 text-accent" />
               Filters
@@ -261,7 +400,6 @@ const Properties = () => {
             </div>
           </div>
 
-          {/* Sort Selector */}
           <div className="flex items-center gap-2 self-end sm:self-auto">
             <span className="text-xs text-muted-foreground font-semibold uppercase tracking-wider hidden sm:inline">
               Sort by:
@@ -281,10 +419,8 @@ const Properties = () => {
           </div>
         </div>
 
-        {/* 2-Column Layout: Filter Sidebar (Desktop) + Cards Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          {/* Desktop Filter Sidebar */}
-          <aside className="hidden lg:block lg:col-span-3 sticky top-24 space-y-6 bg-card rounded-2xl p-6 border border-border shadow-card">
+          <aside className="hidden lg:block lg:col-span-3 sticky top-24 space-y-5 bg-card rounded-2xl p-6 border border-border shadow-card">
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <div className="flex items-center gap-2 font-display font-bold text-base text-foreground">
                 <SlidersHorizontal className="h-4 w-4 text-accent" />
@@ -300,110 +436,9 @@ const Properties = () => {
               )}
             </div>
 
-            {/* Keyword / Title search */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                Keyword / Society
-              </label>
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                <Input
-                  placeholder="e.g. 3 BHK, Garden View..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  className="pl-9 h-10 text-sm"
-                />
-              </div>
-            </div>
-
-            {/* Status Segment */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                Listing Type
-              </label>
-              <div className="grid grid-cols-3 gap-1.5 p-1 bg-muted/60 rounded-xl">
-                {[
-                  { value: "all", label: "All" },
-                  { value: "rent", label: "For Rent" },
-                  { value: "sale", label: "For Sale" },
-                ].map((tab) => (
-                  <button
-                    key={tab.value}
-                    type="button"
-                    onClick={() => setStatusFilter(tab.value)}
-                    className={`py-1.5 px-2 rounded-lg text-xs font-semibold transition-all ${
-                      statusFilter === tab.value
-                        ? "bg-card text-foreground shadow-xs"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Property Type */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                Category
-              </label>
-              <Select value={typeFilter} onValueChange={setTypeFilter}>
-                <SelectTrigger className="h-10 text-sm">
-                  <SelectValue placeholder="All Categories" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Categories</SelectItem>
-                  <SelectItem value="residential">Residential Flats / Homes</SelectItem>
-                  <SelectItem value="bungalow">Bungalows & Villas</SelectItem>
-                  <SelectItem value="commercial">Commercial Shops</SelectItem>
-                  <SelectItem value="office">Corporate Offices</SelectItem>
-                  <SelectItem value="land">Plots & Land</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Location Filter */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                Zone / Area
-              </label>
-              <Select value={locationFilter} onValueChange={setLocationFilter}>
-                <SelectTrigger className="h-10 text-sm">
-                  <SelectValue placeholder="All Neighborhoods" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Neighborhoods</SelectItem>
-                  {locationOptions.map((loc) => (
-                    <SelectItem key={loc} value={loc}>
-                      {loc}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Budget Range */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                Budget Ceiling
-              </label>
-              <Select value={budgetFilter} onValueChange={setBudgetFilter}>
-                <SelectTrigger className="h-10 text-sm">
-                  <SelectValue placeholder="Any Price" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">Any Price</SelectItem>
-                  <SelectItem value="under-15000">Under ₹15,000 / mo</SelectItem>
-                  <SelectItem value="15000-30000">₹15,000 – ₹30,000 / mo</SelectItem>
-                  <SelectItem value="30000-60000">₹30,000 – ₹60,000 / mo</SelectItem>
-                  <SelectItem value="above-60000">₹60,000+ / mo</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+            {filterControls(false)}
           </aside>
 
-          {/* Cards Grid (1/2/3 cols) */}
           <main className="lg:col-span-9">
             {loading ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -412,7 +447,6 @@ const Properties = () => {
                 ))}
               </div>
             ) : filtered.length === 0 ? (
-              /* Elegant Empty State */
               <div className="bg-card rounded-2xl p-12 text-center border border-border shadow-card max-w-lg mx-auto">
                 <div className="w-16 h-16 rounded-2xl bg-muted flex items-center justify-center mx-auto mb-4 text-muted-foreground">
                   <Building className="h-8 w-8" />
@@ -421,18 +455,17 @@ const Properties = () => {
                   No Properties Match Your Criteria
                 </h3>
                 <p className="mt-2 text-sm text-muted-foreground font-body leading-relaxed">
-                  We couldn't find any listings matching these exact filters. Try broadening your location or budget ceiling, or post an inquiry and our team will find it off-market.
+                  We couldn&apos;t find any listings matching these exact filters. Try broadening your location or budget ceiling, or post an inquiry and our team will find it off-market.
                 </p>
                 <div className="mt-6 flex flex-col sm:flex-row items-center justify-center gap-3">
                   <Button variant="outline" onClick={resetAllFilters} className="w-full sm:w-auto">
                     <RotateCcw className="h-4 w-4 mr-2" /> Reset Filters
                   </Button>
-                  <Button
-                    onClick={() => (window.location.href = "/inquiry")}
-                    className="w-full sm:w-auto bg-accent text-accent-foreground font-semibold"
-                  >
-                    Post Requirement
-                  </Button>
+                  <Link to="/inquiry" className="w-full sm:w-auto">
+                    <Button className="w-full sm:w-auto bg-accent text-accent-foreground font-semibold">
+                      Post Requirement
+                    </Button>
+                  </Link>
                 </div>
               </div>
             ) : (
@@ -443,7 +476,6 @@ const Properties = () => {
               </div>
             )}
 
-            {/* Task 5: Browse by Type and Browse by Area Links on /properties */}
             <div className="mt-14 pt-10 border-t border-border space-y-8">
               <div>
                 <h3 className="font-display font-bold text-lg text-foreground mb-3">
@@ -501,156 +533,131 @@ const Properties = () => {
         </div>
       </div>
 
-      {/* Mobile Bottom-Sheet Filter Drawer */}
-      <AnimatePresence>
-        {mobileFilterOpen && (
-          <div className="fixed inset-0 z-50 lg:hidden flex flex-col justify-end">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="absolute inset-0 bg-black/60 backdrop-blur-xs"
-              onClick={() => setMobileFilterOpen(false)}
-            />
-            <motion.div
-              initial={{ y: "100%" }}
-              animate={{ y: 0 }}
-              exit={{ y: "100%" }}
-              transition={{ type: "spring", damping: 25, stiffness: 300 }}
-              className="relative z-10 bg-card rounded-t-3xl p-6 max-h-[85vh] overflow-y-auto border-t border-border shadow-2xl space-y-5"
-            >
-              <div className="flex items-center justify-between pb-3 border-b border-border">
-                <div className="font-display font-bold text-lg text-foreground flex items-center gap-2">
+      <Sheet
+        open={mobileFilterOpen}
+        onOpenChange={(open) => {
+          setMobileFilterOpen(open);
+          if (!open) {
+            setMobileLocationPickerOpen(false);
+            setLocationQuery("");
+          }
+        }}
+      >
+        <SheetContent
+          ref={mobileSheetRef}
+          side="bottom"
+          className="lg:hidden rounded-t-3xl p-0 max-h-[85dvh] flex flex-col border-t border-border shadow-2xl"
+        >
+          <SheetHeader className="px-6 pt-5 pb-3 border-b border-border text-left shrink-0">
+            <SheetTitle className="font-display font-bold text-lg text-foreground flex items-center gap-2">
+              {mobileLocationPickerOpen ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileLocationPickerOpen(false);
+                    setLocationQuery("");
+                  }}
+                  className="inline-flex items-center gap-1.5 hover:text-accent transition-colors"
+                >
+                  <ChevronLeft className="h-5 w-5 text-accent" />
+                  <span>Select Zone / Area ({locationOptions.length})</span>
+                </button>
+              ) : (
+                <>
                   <SlidersHorizontal className="h-5 w-5 text-accent" />
                   <span>Filter Properties</span>
+                </>
+              )}
+            </SheetTitle>
+            <SheetDescription className="sr-only">
+              Filter rental and sale properties by keyword, type, location, budget, BHK, furnishing, and availability.
+            </SheetDescription>
+          </SheetHeader>
+
+          {mobileLocationPickerOpen ? (
+            <div className="flex-1 flex flex-col min-h-0">
+              <div className="px-6 pt-4 pb-3 border-b border-border shrink-0">
+                <div className="relative">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    placeholder="Search neighborhood or road..."
+                    value={locationQuery}
+                    onChange={(e) => setLocationQuery(e.target.value)}
+                    className="pl-9 h-11 text-sm"
+                  />
                 </div>
-                <button
-                  onClick={() => setMobileFilterOpen(false)}
-                  className="p-1 rounded-full text-muted-foreground hover:text-foreground"
-                  aria-label="Close filters"
-                >
-                  <X className="h-5 w-5" />
-                </button>
               </div>
 
-              {/* Status Segment */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                  Listing Type
-                </label>
-                <div className="grid grid-cols-3 gap-2 p-1 bg-muted/60 rounded-xl">
-                  {[
-                    { value: "all", label: "All" },
-                    { value: "rent", label: "For Rent" },
-                    { value: "sale", label: "For Sale" },
-                  ].map((tab) => (
+              <div className="px-4 py-2 overflow-y-auto overscroll-contain touch-pan-y flex-1 space-y-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLocationFilter("all");
+                    setMobileLocationPickerOpen(false);
+                    setLocationQuery("");
+                  }}
+                  className={`w-full flex items-center justify-between px-3 py-3 rounded-xl text-sm text-left transition-colors ${
+                    locationFilter === "all"
+                      ? "bg-primary text-primary-foreground font-semibold"
+                      : "hover:bg-muted text-foreground"
+                  }`}
+                >
+                  <span>All Neighborhoods ({locationOptions.length})</span>
+                  {locationFilter === "all" && <Check className="h-4 w-4 shrink-0" />}
+                </button>
+
+                {filteredLocationOptions.map((loc) => {
+                  const selected = locationFilter === loc;
+                  return (
                     <button
-                      key={tab.value}
+                      key={loc}
                       type="button"
-                      onClick={() => setStatusFilter(tab.value)}
-                      className={`py-2 rounded-lg text-xs font-semibold ${
-                        statusFilter === tab.value
-                          ? "bg-card text-foreground shadow-xs"
-                          : "text-muted-foreground"
+                      onClick={() => {
+                        setLocationFilter(loc);
+                        setMobileLocationPickerOpen(false);
+                        setLocationQuery("");
+                      }}
+                      className={`w-full flex items-center justify-between gap-2 px-3 py-3 rounded-xl text-sm text-left transition-colors ${
+                        selected
+                          ? "bg-primary text-primary-foreground font-semibold"
+                          : "hover:bg-muted text-foreground"
                       }`}
                     >
-                      {tab.label}
+                      <span className="leading-snug">{loc}</span>
+                      {selected && <Check className="h-4 w-4 shrink-0" />}
                     </button>
-                  ))}
-                </div>
+                  );
+                })}
+
+                {filteredLocationOptions.length === 0 && (
+                  <div className="py-8 text-center text-sm text-muted-foreground">
+                    No matching area found.
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="px-6 py-4 overflow-y-auto overscroll-contain touch-pan-y flex-1">
+                {filterControls(true)}
               </div>
 
-              {/* Keyword search */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                  Search
-                </label>
-                <Input
-                  placeholder="Keyword or location..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  className="h-11"
-                />
-              </div>
-
-              {/* Property Type */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                  Category
-                </label>
-                <Select value={typeFilter} onValueChange={setTypeFilter}>
-                  <SelectTrigger className="h-11">
-                    <SelectValue placeholder="All Categories" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Categories</SelectItem>
-                    <SelectItem value="residential">Residential Flats / Homes</SelectItem>
-                    <SelectItem value="bungalow">Bungalows & Villas</SelectItem>
-                    <SelectItem value="commercial">Commercial Shops</SelectItem>
-                    <SelectItem value="office">Corporate Offices</SelectItem>
-                    <SelectItem value="land">Plots & Land</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* Location Filter */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                  Area
-                </label>
-                <Select value={locationFilter} onValueChange={setLocationFilter}>
-                  <SelectTrigger className="h-11">
-                    <SelectValue placeholder="All Neighborhoods" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Neighborhoods</SelectItem>
-                    {locationOptions.map((loc) => (
-                      <SelectItem key={loc} value={loc}>
-                        {loc}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* Budget */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                  Budget
-                </label>
-                <Select value={budgetFilter} onValueChange={setBudgetFilter}>
-                  <SelectTrigger className="h-11">
-                    <SelectValue placeholder="Any Price" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">Any Price</SelectItem>
-                    <SelectItem value="under-15000">Under ₹15,000</SelectItem>
-                    <SelectItem value="15000-30000">₹15,000 – ₹30,000</SelectItem>
-                    <SelectItem value="30000-60000">₹30,000 – ₹60,000</SelectItem>
-                    <SelectItem value="above-60000">₹60,000+</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="pt-2 flex gap-3">
-                <Button
-                  variant="outline"
-                  onClick={resetAllFilters}
-                  className="flex-1 h-11"
-                >
+              <div className="px-6 py-4 border-t border-border bg-card flex gap-3 shrink-0">
+                <Button type="button" variant="outline" onClick={resetAllFilters} className="flex-1 h-11">
                   Reset
                 </Button>
                 <Button
+                  type="button"
                   onClick={() => setMobileFilterOpen(false)}
                   className="flex-1 h-11 bg-accent text-accent-foreground font-semibold"
                 >
                   Show ({filtered.length}) Units
                 </Button>
               </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+            </>
+          )}
+        </SheetContent>
+      </Sheet>
 
       <Footer />
     </div>

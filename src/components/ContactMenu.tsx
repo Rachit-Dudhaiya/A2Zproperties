@@ -1,22 +1,25 @@
 import React from "react";
-import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { MAIN_PHONE } from "@/lib/data";
+import { buildWhatsAppUrl, formatTelHref } from "@/lib/whatsapp";
 
-function normalizeNumber(n?: string) {
-  if (!n) return "";
-  return n.replace(/[^0-9]/g, "");
-}
-
-export default function ContactMenu({ phone, children, className }: { phone?: string; children?: React.ReactNode; className?: string }) {
-  const num = normalizeNumber(phone || "6353388626");
+export default function ContactMenu({
+  phone,
+  children,
+  className,
+}: {
+  phone?: string;
+  children?: React.ReactNode;
+  className?: string;
+}) {
+  const targetPhone = phone || MAIN_PHONE;
   const handleCall = () => {
-    if (!num) return;
-    window.location.href = `tel:${num}`;
+    const href = formatTelHref(targetPhone);
+    if (href) window.location.href = href;
   };
   const handleWhatsApp = () => {
-    if (!num) return;
-    const wa = `https://wa.me/${num}`;
-    window.open(wa, "_blank");
+    const wa = buildWhatsAppUrl(undefined, targetPhone);
+    if (wa) window.open(wa, "_blank", "noopener,noreferrer");
   };
 
   return (

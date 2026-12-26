@@ -18,6 +18,7 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { isValidEmail } from "@/lib/validation";
+import { BUSINESS_CITY, MAIN_PHONE_DISPLAY } from "@/lib/data";
 import SEO from "@/components/SEO";
 
 const Auth = () => {
@@ -168,6 +169,8 @@ const Auth = () => {
                 <img
                   src="/az-logo-clean.png"
                   alt="A TO Z Properties"
+                  width={418}
+                  height={322}
                   className="h-16 w-auto rounded-2xl object-contain shadow-md ring-1 ring-border group-hover:scale-105 transition-transform"
                   onError={() => setAuthLogoError(true)}
                 />
@@ -184,7 +187,7 @@ const Auth = () => {
             <p className="text-xs sm:text-sm text-muted-foreground font-body mt-1">
               {isLogin
                 ? "Sign in to manage your site visits and saved properties"
-                : "Register to unlock exclusive rental listings in Palitana"}
+                : `Register to unlock exclusive rental listings in ${BUSINESS_CITY}`}
             </p>
 
             {/* Tab Pill Toggle */}
@@ -276,7 +279,7 @@ const Auth = () => {
                     onClick={() =>
                       toast({
                         title: "Reset Password",
-                        description: "Please contact our support team at +91 94285 24072 for credential reset assistance.",
+                        description: `Please contact our support team at +91 ${MAIN_PHONE_DISPLAY} for credential reset assistance.`,
                       })
                     }
                     className="text-[11px] font-semibold text-primary hover:underline cursor-pointer"

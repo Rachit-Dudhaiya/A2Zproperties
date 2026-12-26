@@ -9,10 +9,8 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { db, getIdToken } from "@/integrations/firebase/client";
+import { db } from "@/integrations/firebase/client";
 import {
-  doc as fsDoc,
-  getDoc as fsGetDoc,
   addDoc,
   collection,
   serverTimestamp,
@@ -21,13 +19,22 @@ import {
   where as fsWhere,
 } from "firebase/firestore";
 import {
+  BUSINESS_CITY,
   TIME_SLOTS_MORNING,
   TIME_SLOTS_EVENING,
   VISIT_CHARGE,
   MAX_PROPERTIES_PER_VISIT,
+  SLOT_CAPACITY,
   UPI_ID,
-  GOOGLE_SHEET_URL,
 } from "@/lib/data";
+import { getTodayIstDateString, isSlotPast, parseIstSlotDateTime } from "@/lib/calendar";
+import { notifyAdmin, uploadPaymentScreenshotToSheet } from "@/lib/notifications";
+import {
+  isPropertyUnavailable,
+  normalizePropertyCategory,
+  normalizePropertyIntent,
+} from "@/lib/properties";
+import { useProperties } from "@/hooks/useProperties";
 import { openBookingWhatsApp } from "@/lib/whatsapp";
 import { isValidPhone } from "@/lib/validation";
 import {
@@ -54,9 +61,9 @@ import {
 export default function BookSlot() {
   const [search] = useSearchParams();
   const propertyId = search.get("propertyId");
+  const { data: catalogProperties = [] } = useProperties();
   const [property, setProperty] = useState<any | null>(null);
   const [selectedPropertyId, setSelectedPropertyId] = useState(propertyId || "");
-  const [catalogProperties, setCatalogProperties] = useState<any[]>([]);
   const [relatedProperties, setRelatedProperties] = useState<any[]>([]);
   const [extraPropertyIds, setExtraPropertyIds] = useState<string[]>([]);
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
@@ -69,7 +76,7 @@ export default function BookSlot() {
   const [caste, setCaste] = useState("");
   const [bookedSlots, setBookedSlots] = useState<Record<string, number>>({});
   const [bookedProperties, setBookedProperties] = useState<Record<string, string[]>>({});
-  const [todayMin, setTodayMin] = useState("");
+  const [todayMin] = useState(() => getTodayIstDateString());
   const [agree, setAgree] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState("cash_upi_on_visit");
   const [paymentScreenshot, setPaymentScreenshot] = useState<File | null>(null);
@@ -79,6 +86,7 @@ export default function BookSlot() {
   const [timePeriodTab, setTimePeriodTab] = useState<"morning" | "evening">("morning");
   const [submitting, setSubmitting] = useState(false);
   const [previousBookingCount, setPreviousBookingCount] = useState<number | null>(null);
+  const [eligibilityChecked, setEligibilityChecked] = useState(false);
 
   const [errors, setErrors] = useState<{
     name?: string;
@@ -93,20 +101,6 @@ export default function BookSlot() {
   const { toast } = useToast();
   const navigate = useNavigate();
   const { user } = useAuth();
-
-  const normalizeIntent = (status: any) => {
-    const s = (status || "").toString().toLowerCase();
-    if (/rent|rented|lease/.test(s)) return "rent";
-    if (/sell|sold|sale/.test(s)) return "sell";
-    return "other";
-  };
-
-  const normalizeType = (type: any) => {
-    const t = (type || "").toString().toLowerCase();
-    if (/commercial|shop|office|retail/.test(t)) return "commercial";
-    if (/land|plot|site/.test(t)) return "land";
-    return "residential";
-  };
 
   const selectedPropertyIds = useMemo(
     () => (selectedPropertyId ? [selectedPropertyId, ...extraPropertyIds] : []),
@@ -138,54 +132,40 @@ export default function BookSlot() {
 
   const qrSrc = `https://api.qrserver.com/v1/create-qr-code/?size=260x260&data=${encodeURIComponent(upiPayUrl)}`;
 
-  // Load selected property & related recommendations
+  // Derive selected property & related recommendations from shared catalog cache
   useEffect(() => {
-    (async () => {
-      if (!db) return;
-      try {
-        const allSnap = await fsGetDocs(collection(db, "properties"));
-        const all: any[] = [];
-        allSnap.forEach((d) => all.push({ id: d.id, ...d.data() }));
-        setCatalogProperties(all);
+    const availableCatalog = catalogProperties.filter((p) => !isPropertyUnavailable(p));
+    if (!propertyId) {
+      setRelatedProperties(availableCatalog);
+      return;
+    }
 
-        if (!propertyId) {
-          setRelatedProperties(all);
-          return;
-        }
+    const selected = catalogProperties.find((p) => p.id === propertyId);
+    if (!selected) return;
+    setSelectedPropertyId(selected.id);
+    setProperty(selected);
 
-        const selected = all.find((p) => p.id === propertyId);
-        if (!selected) return;
-        setSelectedPropertyId(selected.id);
-        setProperty(selected);
+    const selectedIntent = normalizePropertyIntent(selected.status);
+    const selectedType = normalizePropertyCategory(selected.type);
+    const selectedLocation = (selected.location || "").toString().trim().toLowerCase();
 
-        const selectedIntent = normalizeIntent(selected.status);
-        const selectedType = normalizeType(selected.type);
-        const selectedLocation = (selected.location || "").toString().trim().toLowerCase();
+    const rankedBase = availableCatalog
+      .filter((p) => p.id !== propertyId)
+      .map((p) => {
+        const sameLocation = (p.location || "").toString().trim().toLowerCase() === selectedLocation;
+        const sameIntent = normalizePropertyIntent(p.status) === selectedIntent;
+        const sameType = normalizePropertyCategory(p.type) === selectedType;
+        const relScore = (sameIntent ? 5 : 0) + (sameType ? 4 : 0) + (sameLocation ? 2 : 0);
+        return { ...p, _relScore: relScore, _sameIntent: sameIntent, _sameType: sameType };
+      });
 
-        const rankedBase = all
-          .filter((p) => p.id !== propertyId)
-          .map((p) => {
-            const sameLocation = (p.location || "").toString().trim().toLowerCase() === selectedLocation;
-            const sameIntent = normalizeIntent(p.status) === selectedIntent;
-            const sameType = normalizeType(p.type) === selectedType;
-            const relScore = (sameIntent ? 5 : 0) + (sameType ? 4 : 0) + (sameLocation ? 2 : 0);
-            return { ...p, _relScore: relScore, _sameIntent: sameIntent, _sameType: sameType };
-          });
+    const strictMatches = rankedBase.filter((p: any) => p._sameIntent && p._sameType);
+    const softMatches = rankedBase.filter((p: any) => p._sameIntent || p._sameType);
+    const pool = strictMatches.length > 0 ? strictMatches : softMatches.length > 0 ? softMatches : rankedBase;
 
-        const strictMatches = rankedBase.filter((p: any) => p._sameIntent && p._sameType);
-        const softMatches = rankedBase.filter((p: any) => p._sameIntent || p._sameType);
-        const pool = strictMatches.length > 0 ? strictMatches : (softMatches.length > 0 ? softMatches : rankedBase);
-
-        const ranked = pool
-          .sort((a: any, b: any) => b._relScore - a._relScore)
-          .slice(0, 20);
-
-        setRelatedProperties(ranked);
-      } catch (err) {
-        console.warn(err);
-      }
-    })();
-  }, [propertyId]);
+    const ranked = pool.sort((a: any, b: any) => b._relScore - a._relScore).slice(0, 20);
+    setRelatedProperties(ranked);
+  }, [propertyId, catalogProperties]);
 
   const handlePrimaryPropertyChange = (id: string) => {
     const selected = catalogProperties.find((p) => p.id === id);
@@ -193,12 +173,15 @@ export default function BookSlot() {
     setSelectedPropertyId(id);
     setProperty(selected);
     setExtraPropertyIds([]);
-    setRelatedProperties(catalogProperties.filter((p) => p.id !== id));
+    setRelatedProperties(catalogProperties.filter((p) => p.id !== id && !isPropertyUnavailable(p)));
   };
 
   // The first authenticated booking is free; later bookings use the standard visit charge.
   useEffect(() => {
-    if (!db || !user?.id) return;
+    if (!db || !user?.id) {
+      setEligibilityChecked(true);
+      return;
+    }
     (async () => {
       try {
         const q = fsQuery(collection(db, "bookings"), fsWhere("user_id", "==", user.id));
@@ -207,6 +190,8 @@ export default function BookSlot() {
       } catch (err) {
         console.warn("Failed to check booking history", err);
         setPreviousBookingCount(null);
+      } finally {
+        setEligibilityChecked(true);
       }
     })();
   }, [user?.id]);
@@ -238,16 +223,6 @@ export default function BookSlot() {
     setExtraPropertyIds([...extraPropertyIds, pid]);
   };
 
-  // Compute today's date in IST for min on date picker
-  useEffect(() => {
-    const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
-    const nowIst = new Date(Date.now() + IST_OFFSET_MS);
-    const y = nowIst.getUTCFullYear();
-    const m = String(nowIst.getUTCMonth() + 1).padStart(2, "0");
-    const d = String(nowIst.getUTCDate()).padStart(2, "0");
-    setTodayMin(`${y}-${m}-${d}`);
-  }, []);
-
   useEffect(() => {
     return () => {
       if (paymentScreenshotPreview) URL.revokeObjectURL(paymentScreenshotPreview);
@@ -275,40 +250,22 @@ export default function BookSlot() {
     setPaymentScreenshotPreview(nextPreview);
   };
 
-  const fileToBase64 = (file: File) =>
-    new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || ""));
-      reader.onerror = () => reject(reader.error || new Error("Failed to read file"));
-      reader.readAsDataURL(file);
-    });
-
   const submitPaymentScreenshot = async (bookingId?: string) => {
     if (!paymentScreenshot) return;
     setUploadingScreenshot(true);
     try {
-      const base64 = await fileToBase64(paymentScreenshot);
-      const formData = new FormData();
-      formData.append("bookingId", bookingId || "");
-      formData.append("name", name || "");
-      formData.append("phone", phone || "");
-      formData.append("amount", String(totalDueNow));
-      formData.append("upi", UPI_ID);
-      formData.append("propertyId", selectedPropertyId || "");
-      formData.append("propertyTitle", property?.title || "");
-      formData.append("visitDate", date || "");
-      formData.append("timeSlot", slot || "");
-      formData.append("paymentMethod", paymentMethod);
-      formData.append("screenshotName", paymentScreenshot.name);
-      formData.append("screenshot", base64);
-      formData.append("timestamp", new Date().toISOString());
-
-      try {
-        const res = await fetch(GOOGLE_SHEET_URL, { method: "POST", body: formData });
-        if (res.type !== "opaque" && !res.ok) throw new Error(`Sheet error ${res.status}`);
-      } catch (err) {
-        await fetch(GOOGLE_SHEET_URL, { method: "POST", mode: "no-cors", body: formData });
-      }
+      await uploadPaymentScreenshotToSheet({
+        file: paymentScreenshot,
+        bookingId,
+        name,
+        phone,
+        amount: totalDueNow,
+        propertyId: selectedPropertyId,
+        propertyTitle: property?.title || "",
+        visitDate: date,
+        timeSlot: slot,
+        paymentMethod,
+      });
     } catch (err: any) {
       console.warn("Failed to upload payment screenshot", err);
       toast({
@@ -321,76 +278,41 @@ export default function BookSlot() {
     }
   };
 
-  // Fetch already booked slots for selected properties + date
+  // Single Firestore query per date for both slot occupancy and active visit titles
   useEffect(() => {
-    if (selectedPropertyIds.length === 0 || !date) return;
+    if (!date || !db) return;
     (async () => {
-      if (!db) return;
       try {
         const q = fsQuery(collection(db, "bookings"), fsWhere("visit_date", "==", date));
         const snap = await fsGetDocs(q);
         const taken: Record<string, number> = {};
+        const slotToPropIds: Record<string, Set<string>> = {};
+
         snap.forEach((sdoc) => {
           const d = sdoc.data() as any;
           const ts = d.time_slot;
           const pids = Array.isArray(d.property_ids) ? d.property_ids : [];
-          if (ts && pids.some((pid: string) => selectedPropertyIds.includes(pid))) {
+          if (!ts) return;
+
+          if (selectedPropertyIds.length > 0 && pids.some((pid: string) => selectedPropertyIds.includes(pid))) {
             taken[ts] = (taken[ts] || 0) + 1;
           }
-        });
-        setBookedSlots(taken);
-      } catch (err) {
-        console.warn(err);
-      }
-    })();
-  }, [selectedPropertyIds, date]);
 
-  // Fetch bookings for the selected date across all properties
-  useEffect(() => {
-    if (!date) return;
-    (async () => {
-      if (!db) return;
-      try {
-        const q = fsQuery(collection(db, "bookings"), fsWhere("visit_date", "==", date));
-        const snap = await fsGetDocs(q);
-        const slotToPropIds: Record<string, Set<string>> = {};
-        const propIdSet = new Set<string>();
-        snap.forEach((docSnap) => {
-          const d = docSnap.data() as any;
-          const ts = d.time_slot;
-          const pids = Array.isArray(d.property_ids) ? d.property_ids : [];
-          if (!ts) return;
           slotToPropIds[ts] = slotToPropIds[ts] || new Set();
-          pids.forEach((pid: string) => {
-            slotToPropIds[ts].add(pid);
-            propIdSet.add(pid);
-          });
+          pids.forEach((pid: string) => slotToPropIds[ts].add(pid));
         });
 
-        const idToTitle: Record<string, string> = {};
-        if (propIdSet.size > 0) {
-          const ids = Array.from(propIdSet);
-          await Promise.all(
-            ids.map(async (id) => {
-              try {
-                const pref = fsDoc(db, "properties", id);
-                const psnap = await fsGetDoc(pref);
-                if (psnap.exists()) idToTitle[id] = (psnap.data() as any).title || id;
-                else idToTitle[id] = id;
-              } catch {
-                idToTitle[id] = id;
-              }
-            })
-          );
-        }
+        setBookedSlots(taken);
 
+        const titleById = new Map<string, string>(
+          catalogProperties.map((p) => [p.id, p.title || p.id])
+        );
         const slotToTitles: Record<string, string[]> = {};
         Object.keys(slotToPropIds).forEach((ts) => {
           const titles: string[] = [];
           slotToPropIds[ts].forEach((pid) => {
-            const title = idToTitle[pid] || pid;
             if (selectedPropertyId && pid === selectedPropertyId) return;
-            titles.push(title);
+            titles.push(titleById.get(pid) || pid);
           });
           slotToTitles[ts] = titles;
         });
@@ -399,7 +321,7 @@ export default function BookSlot() {
         console.warn("Failed to fetch bookings for date", err);
       }
     })();
-  }, [date, selectedPropertyId]);
+  }, [date, selectedPropertyId, selectedPropertyIds, catalogProperties]);
 
   // Validation per step
   const validateStep1 = () => {
@@ -453,10 +375,10 @@ export default function BookSlot() {
       screenshot?: string;
     } = {};
 
-    if (previousBookingCount === null) {
+    if (!eligibilityChecked) {
       toast({
         title: "Checking booking eligibility",
-        description: "Please wait a moment while we confirm your first-booking offer.",
+        description: "Please wait a moment while we confirm your booking eligibility.",
       });
       return;
     }
@@ -487,15 +409,7 @@ export default function BookSlot() {
     try {
       if (!db) throw new Error("Firebase is not initialized");
 
-      const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
-      const [y, m, d] = date.split("-").map((v) => Number(v));
-      const [timePart, meridiem] = slot.split(" ");
-      const [hhStr, mmStr] = timePart.split(":");
-      let hh = Number(hhStr) % 12;
-      const mm = Number(mmStr || 0);
-      if ((meridiem || "").toUpperCase() === "PM") hh += 12;
-      const utcMillis = Date.UTC(y, m - 1, d, hh, mm) - IST_OFFSET_MS;
-      const visitDateTime = new Date(utcMillis);
+      const visitDateTime = parseIstSlotDateTime(date, slot) || new Date();
 
       // Verify slot occupancy
       const checkQ = fsQuery(
@@ -513,7 +427,7 @@ export default function BookSlot() {
         });
       });
 
-      const fullPid = selectedPropertyIds.find((pid) => (perPropertyCount[pid] || 0) >= 3);
+      const fullPid = selectedPropertyIds.find((pid) => (perPropertyCount[pid] || 0) >= SLOT_CAPACITY);
       if (fullPid) {
         setSubmitting(false);
         return toast({
@@ -561,41 +475,17 @@ export default function BookSlot() {
         propertyTitles,
         location: property?.location,
         caste,
-        charge: VISIT_CHARGE,
+        charge: totalDueNow,
         brokerage: brokerage || 0,
         total: totalDueNow,
       });
 
-      try {
-        await addDoc(collection(db, "notifications"), {
-          type: "booking",
-          refId: bkRef.id,
-          title: "New Booking",
-          message: `${name} • ${phone}`,
-          read: false,
-          createdAt: serverTimestamp(),
-        });
-        try {
-          const fnUrl = import.meta.env.VITE_FUNCTIONS_URL || "/api";
-          const token = await getIdToken();
-          const headers: Record<string, string> = { "Content-Type": "application/json" };
-          if (token) headers.Authorization = `Bearer ${token}`;
-          await fetch(`${fnUrl.replace(/\/$/, "")}/sendNotification`, {
-            method: "POST",
-            headers,
-            body: JSON.stringify({
-              type: "booking",
-              refId: bkRef.id,
-              title: "New Booking",
-              message: `${name} • ${phone}`,
-            }),
-          });
-        } catch (e) {
-          console.warn("sendNotification call failed", e);
-        }
-      } catch (e) {
-        console.warn("Failed to create notification", e);
-      }
+      await notifyAdmin({
+        type: "booking",
+        refId: bkRef.id,
+        title: "New Site Visit Booking",
+        message: `${name} • ${phone} (${date} at ${slot})`,
+      });
 
       toast({
         title: "Visit Request Confirmed!",
@@ -621,7 +511,7 @@ export default function BookSlot() {
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col font-sans">
-      <SEO title="Book a ₹200 Site Visit in Rajkot | A TO Z Properties" noindex />
+      <SEO title="Book a Site Visit in Rajkot | A TO Z Properties" noindex />
       <Navbar />
 
       <main className="flex-1 py-8 sm:py-12">
@@ -646,7 +536,7 @@ export default function BookSlot() {
 
             <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-medium self-start sm:self-auto">
               <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                <span>{previousBookingCount === null ? "Checking booking offer..." : isFirstBooking ? "First Visit Free" : "₹200 Standard Visit Charge"}</span>
+                <span>{!eligibilityChecked ? "Checking booking offer..." : isFirstBooking ? "First Visit Free" : `₹${VISIT_CHARGE} Standard Visit Charge`}</span>
             </div>
           </div>
 
@@ -723,7 +613,7 @@ export default function BookSlot() {
                           </h2>
                           <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
                             <MapPin className="h-3 w-3" />
-                            {property.location || "Palitana, Gujarat"} • {property.type || "Residential"} •{" "}
+                            {property.location || `${BUSINESS_CITY}, Gujarat`} • {property.type || "Residential"} •{" "}
                             {property.status || "For Rent"}
                           </p>
                         </div>
@@ -882,27 +772,10 @@ export default function BookSlot() {
                     {/* Slots Grid */}
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                       {(timePeriodTab === "morning" ? TIME_SLOTS_MORNING : TIME_SLOTS_EVENING).map((s) => {
-                        let isPast = false;
-                        if (date) {
-                          try {
-                            const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
-                            const CUTOFF_MS = 30 * 60 * 1000;
-                            const cutoff = Date.now() + CUTOFF_MS;
-                            const [y, m, d] = date.split("-").map((v) => Number(v));
-                            const [timePart, meridiem] = s.split(" ");
-                            const [hhStr, mmStr] = timePart.split(":");
-                            let hh = Number(hhStr) % 12;
-                            const mm = Number(mmStr || 0);
-                            if ((meridiem || "").toUpperCase() === "PM") hh += 12;
-                            const utcMillis = Date.UTC(y, m - 1, d, hh, mm) - IST_OFFSET_MS;
-                            if (utcMillis <= cutoff) isPast = true;
-                          } catch {
-                            isPast = false;
-                          }
-                        }
+                        const isPast = date ? isSlotPast(date, s) : false;
 
                         const takenCount = bookedSlots[s] || 0;
-                        const isFull = takenCount >= 3;
+                        const isFull = takenCount >= SLOT_CAPACITY;
                         const isDisabled = isPast || isFull;
                         const isSelected = slot === s;
 
@@ -1050,7 +923,7 @@ export default function BookSlot() {
                       className={`h-11 ${errors.caste ? "border-destructive" : ""}`}
                     />
                     <p className="text-[11px] text-muted-foreground">
-                      Certain property owners and housing societies in Palitana require community verification.
+                      Certain property owners and housing societies in {BUSINESS_CITY} require community details.
                     </p>
                     {errors.caste && <p className="text-xs text-destructive">{errors.caste}</p>}
                   </div>
@@ -1210,6 +1083,8 @@ export default function BookSlot() {
                           <img
                             src={qrSrc}
                             alt="Scan UPI QR"
+                            width={192}
+                            height={192}
                             className="h-48 w-48 rounded-xl border border-border bg-white p-2 shadow-sm"
                           />
                           <p className="text-xs text-muted-foreground mt-2 text-center">
@@ -1258,9 +1133,23 @@ export default function BookSlot() {
                     </motion.div>
                   )}
 
-                  {/* Agreement Checkbox */}
-                  <div className="p-4 rounded-xl bg-muted/40 border border-border">
-                    <label className="flex items-start gap-3 cursor-pointer">
+                  {/* Site-Visit Policy & Confirmation Scope */}
+                  <div className="p-4 rounded-xl bg-muted/40 border border-border space-y-2.5">
+                    <div className="text-xs font-semibold text-foreground">
+                      Site-Visit Booking Policy &amp; Confirmation
+                    </div>
+                    <ul className="text-[11px] text-muted-foreground space-y-1 list-disc pl-4 leading-relaxed">
+                      <li>
+                        <strong>What it covers:</strong> Accompanied visit for up to {MAX_PROPERTIES_PER_VISIT} shortlisted properties in this single time slot ({isFirstBooking ? "Free on your first booking" : `₹${VISIT_CHARGE} per booking`}).
+                      </li>
+                      <li>
+                        <strong>Approval flow:</strong> Requests are recorded as <em>Pending</em> and confirmed once our coordinator verifies property keys and slot availability.
+                      </li>
+                      <li>
+                        <strong>Rescheduling / unavailability:</strong> Need to reschedule, or if a property is leased before your visit? Contact +91 63533 88626 prior to your slot for alternate listings or fee handling.
+                      </li>
+                    </ul>
+                    <label className="flex items-start gap-3 cursor-pointer pt-1">
                       <input
                         type="checkbox"
                         checked={agree}
@@ -1272,10 +1161,10 @@ export default function BookSlot() {
                       />
                       <div className="text-xs text-foreground font-body leading-relaxed">
                         {isFirstBooking ? (
-                          <>I agree to use the <strong>free first site visit offer</strong>, and I confirm</>
+                          <>I confirm my request under the <strong>free first site visit offer</strong>, and</>
                         ) : (
-                          <>I agree to pay the standard <strong>₹200 non-refundable site visit fee</strong>, and I confirm</>
-                        )} that our party will be present on-time at the property location.
+                          <>I confirm the <strong>₹{VISIT_CHARGE} site visit booking fee</strong> for this visit, and</>
+                        )} I will be present on time at the agreed location.
                       </div>
                     </label>
                     {errors.agree && <p className="mt-1.5 text-xs text-destructive">{errors.agree}</p>}

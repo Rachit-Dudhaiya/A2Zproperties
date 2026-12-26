@@ -20,8 +20,11 @@ import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import ResponsiveImage from "@/components/ResponsiveImage";
 import ImageLightbox from "@/components/ImageLightbox";
+import { toLightboxImages } from "@/lib/images";
 import { useAuth } from "@/hooks/useAuth";
-import { supabaseQuery } from "@/lib/supabase-query";
+import { useProperties } from "@/hooks/useProperties";
+import { getPropertyImages } from "@/lib/properties";
+import { VISIT_CHARGE } from "@/lib/data";
 import { db } from "@/integrations/firebase/client";
 import {
   collection,
@@ -69,8 +72,8 @@ const statusConfig: Record<
 
 const MyBookings = () => {
   const { user, isAdmin } = useAuth();
+  const { data: properties = [] } = useProperties();
   const [bookings, setBookings] = useState<any[]>([]);
-  const [properties, setProperties] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -99,11 +102,8 @@ const MyBookings = () => {
         }
 
         const bk: any[] = [];
-        const propIds = new Set<string>();
         bsnap.forEach((docSnap) => {
-          const d = docSnap.data();
-          bk.push({ id: docSnap.id, ...d });
-          (d.property_ids || []).forEach((pid: string) => propIds.add(pid));
+          bk.push({ id: docSnap.id, ...docSnap.data() });
         });
 
         bk.sort((a, b) => {
@@ -112,46 +112,15 @@ const MyBookings = () => {
           return tb - ta;
         });
 
-        const props: any[] = [];
-        if (propIds.size > 0) {
-          await Promise.all(
-            Array.from(propIds).map(async (pid) => {
-              try {
-                const pdoc = await fsGetDocs(fsQuery(collection(db, "properties"), fsWhere("__name__", "==", pid)));
-                pdoc.forEach((pd) => props.push({ id: pd.id, ...(pd.data() as any) }));
-              } catch {
-                // ignore individual failure
-              }
-            })
-          );
-        } else {
-          try {
-            const allPropsSnap = await fsGetDocs(fsQuery(collection(db, "properties")));
-            allPropsSnap.forEach((pd) => props.push({ id: pd.id, ...(pd.data() as any) }));
-          } catch {
-            // ignore
-          }
-        }
         setBookings(bk || []);
-        setProperties(props || []);
       } else {
-        const [bookingsRes, propsRes] = await Promise.all([
-          supabaseQuery({
-            table: "bookings",
-            filters: { user_id: `eq.${user.id}` },
-            order: { column: "created_at", ascending: false },
-          }),
-          supabaseQuery({ table: "properties", select: "id,title" }),
-        ]);
-        setBookings(bookingsRes.data || []);
-        setProperties(propsRes.data || []);
+        setBookings([]);
       }
       setError(null);
     } catch (err: any) {
       console.error("Failed to load bookings:", err);
       setError(err?.message || String(err));
       setBookings([]);
-      setProperties([]);
     } finally {
       setLoading(false);
     }
@@ -174,13 +143,9 @@ const MyBookings = () => {
     return getProperty(id)?.location || "Rajkot, Gujarat";
   };
 
-  const getPropertyImages = (id: string): string[] => {
+  const getBookedPropertyImages = (id: string): string[] => {
     const p = getProperty(id);
-    if (!p) return [];
-    if (Array.isArray(p.images) && p.images.length > 0) return p.images;
-    if (Array.isArray(p.photos) && p.photos.length > 0) return p.photos;
-    if (p.image) return [p.image];
-    return [];
+    return p ? getPropertyImages(p) : [];
   };
 
   return (
@@ -342,7 +307,7 @@ const MyBookings = () => {
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {booking.property_ids && booking.property_ids.length > 0 ? (
                           booking.property_ids.map((pid: string) => {
-                            const imgs = getPropertyImages(pid);
+                            const imgs = getBookedPropertyImages(pid);
                             const title = getPropertyTitle(pid);
                             const location = getPropertyLocation(pid);
                             return (
@@ -410,13 +375,20 @@ const MyBookings = () => {
                     <div className="pt-2 border-t border-border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs">
                       <div className="flex items-center gap-3">
                         <span className="text-muted-foreground">
-                          Visit Fee: <strong className="text-foreground">₹{booking.charge || 200}</strong>
+                          Visit Fee:{" "}
+                          <strong className="text-foreground">
+                            {(booking.charge ?? VISIT_CHARGE) === 0 ? "FREE" : `₹${booking.charge ?? VISIT_CHARGE}`}
+                          </strong>
                         </span>
                         <span className="text-muted-foreground">•</span>
                         <span className="text-muted-foreground">
                           Payment:{" "}
                           <strong className="text-foreground capitalize">
-                            {booking.payment?.method === "online" ? "Online UPI" : "Cash on Site"}
+                            {booking.payment?.method === "online"
+                              ? "Online UPI"
+                              : booking.payment?.method === "free_first_booking"
+                              ? "Free First Visit"
+                              : "Cash / UPI on Site"}
                           </strong>
                         </span>
                       </div>
@@ -453,7 +425,7 @@ const MyBookings = () => {
       </main>
 
       <ImageLightbox
-        images={lightboxImages}
+        images={toLightboxImages(lightboxImages, lightboxTitle)}
         initialIndex={lightboxIndex}
         isOpen={lightboxOpen}
         onClose={() => setLightboxOpen(false)}

@@ -1,42 +1,32 @@
 import React, { useState, useEffect } from 'react';
 import Loader from './Loader';
 
+/**
+ * Non-blocking splash handoff: hidden immediately after hydration on normal page loads
+ * to avoid delaying LCP/FCP, while keeping window.showWebsiteLoader() available for manual replay.
+ */
 export const WebsitePreloader: React.FC = () => {
-  const [visible, setVisible] = useState(true);
+  const [visible, setVisible] = useState(false);
   const [fading, setFading] = useState(false);
-  const [percent, setPercent] = useState(0);
+  const [percent, setPercent] = useState(100);
 
   useEffect(() => {
-    // Lock body scroll while loader is visible
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-
     let finishTimer: ReturnType<typeof setTimeout> | undefined;
     let hideTimer: ReturnType<typeof setTimeout> | undefined;
 
-    const finish = () => {
-      setPercent(100);
-      finishTimer = setTimeout(() => {
-        setFading(true);
-        hideTimer = setTimeout(() => {
-          setVisible(false);
-          document.body.style.overflow = originalOverflow;
-        }, 220);
-      }, 80);
-    };
-
-    // Keep the handoff short; the route and its own loading state handle real work.
-    finishTimer = setTimeout(finish, 420);
-
-    // Global helper so user can call window.showWebsiteLoader() in console or via button
     const handleReplay = () => {
       if (finishTimer) clearTimeout(finishTimer);
       if (hideTimer) clearTimeout(hideTimer);
       setVisible(true);
       setFading(false);
       setPercent(0);
-      document.body.style.overflow = 'hidden';
-      finishTimer = setTimeout(finish, 420);
+      finishTimer = setTimeout(() => {
+        setPercent(100);
+        setFading(true);
+        hideTimer = setTimeout(() => {
+          setVisible(false);
+        }, 220);
+      }, 360);
     };
 
     (window as any).showWebsiteLoader = handleReplay;
@@ -45,7 +35,6 @@ export const WebsitePreloader: React.FC = () => {
     return () => {
       if (finishTimer) clearTimeout(finishTimer);
       if (hideTimer) clearTimeout(hideTimer);
-      document.body.style.overflow = originalOverflow;
       window.removeEventListener('trigger-website-loader', handleReplay);
     };
   }, []);
@@ -58,32 +47,30 @@ export const WebsitePreloader: React.FC = () => {
       role="status"
       aria-live="polite"
       aria-label="Loading A TO Z Properties"
-      className={`fixed inset-0 z-[99999999] flex flex-col items-center justify-center bg-background select-none transition-all duration-700 ease-out ${
+      className={`fixed inset-0 z-[99999999] flex flex-col items-center justify-center bg-background select-none transition-all duration-300 ease-out ${
         fading ? 'opacity-0 pointer-events-none scale-105' : 'opacity-100 scale-100'
       }`}
     >
-      {/* Subtle luxury ambient radial backdrop glow */}
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(15,61,46,0.06)_0%,transparent_70%)] dark:bg-[radial-gradient(ellipse_at_center,rgba(56,189,248,0.06)_0%,transparent_70%)] pointer-events-none" />
 
       <div className="relative z-10 flex flex-col items-center justify-center max-w-sm px-6 py-10">
-        {/* Brand Logo Header */}
         <div className="mb-7 h-14 w-14 rounded-2xl bg-card border border-border shadow-lg flex items-center justify-center overflow-hidden transition-transform duration-500 hover:scale-105">
           <img
             src="/az-logo-clean.png"
             alt="A TO Z Properties"
-            className="h-9 w-9 object-contain"
+            width={418}
+            height={322}
+            className="h-9 w-auto object-contain"
             onError={(e) => {
               e.currentTarget.style.display = 'none';
             }}
           />
         </div>
 
-        {/* Isometric Cube Wireframe Loader (Prominent Size) */}
         <div className="my-4 py-2">
           <Loader size="lg" />
         </div>
 
-        {/* Brand Identity & Status */}
         <div className="mt-7 text-center">
           <h1 className="text-sm sm:text-base font-display font-bold tracking-[0.25em] text-foreground uppercase">
             A TO Z Properties
@@ -93,7 +80,6 @@ export const WebsitePreloader: React.FC = () => {
           </p>
         </div>
 
-        {/* Loading Progress Percentage and Indicator Bar */}
         <div className="w-48 mt-6 flex flex-col items-center gap-2">
           <div className="w-full h-1.5 bg-muted rounded-full overflow-hidden border border-border/40">
             <div

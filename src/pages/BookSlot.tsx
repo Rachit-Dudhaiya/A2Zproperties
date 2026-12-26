@@ -59,10 +59,13 @@ import {
   Info,
 } from "lucide-react";
 
+const EMPTY_PROPERTIES: any[] = [];
+
 export default function BookSlot() {
   const [search] = useSearchParams();
   const propertyId = search.get("propertyId");
-  const { data: catalogProperties = [] } = useProperties();
+  const { data: rawCatalogProperties } = useProperties();
+  const catalogProperties = rawCatalogProperties ?? EMPTY_PROPERTIES;
   const [property, setProperty] = useState<any | null>(null);
   const [selectedPropertyId, setSelectedPropertyId] = useState(propertyId || "");
   const [relatedProperties, setRelatedProperties] = useState<any[]>([]);
@@ -155,6 +158,7 @@ export default function BookSlot() {
 
   // Derive selected property & related recommendations from shared catalog cache
   useEffect(() => {
+    if (catalogProperties.length === 0) return;
     const availableCatalog = catalogProperties.filter((p) => !isPropertyUnavailable(p));
     if (!propertyId) {
       setRelatedProperties(availableCatalog);

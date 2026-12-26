@@ -407,9 +407,15 @@ const PropertyDetail = () => {
                 ) : (
                   <Link
                     to={
-                      window.localStorage.getItem("a2z_auth_user")
-                        ? `/book?propertyId=${encodeURIComponent(property.id)}`
-                        : `/auth?redirect=${encodeURIComponent(`/book?propertyId=${property.id}`)}`
+                      (() => {
+                        try {
+                          return typeof window !== "undefined" && window.localStorage?.getItem?.("a2z_auth_user")
+                            ? `/book?propertyId=${encodeURIComponent(property.id)}`
+                            : `/auth?redirect=${encodeURIComponent(`/book?propertyId=${property.id}`)}`;
+                        } catch {
+                          return `/auth?redirect=${encodeURIComponent(`/book?propertyId=${property.id}`)}`;
+                        }
+                      })()
                     }
                     className="block"
                   >

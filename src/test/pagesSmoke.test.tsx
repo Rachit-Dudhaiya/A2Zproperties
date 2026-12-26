@@ -12,34 +12,28 @@ import BookSlot from "@/pages/BookSlot";
 import AddEditProperty from "@/pages/AddEditProperty";
 import Dashboard from "@/pages/Dashboard";
 
+const MOCK_PROPERTIES = [
+  {
+    id: "prop-1",
+    title: "2 BHK Flat in Mavdi",
+    type: "Flat",
+    status: "For Rent",
+    price: 14000,
+    location: "Mavdi",
+    is_featured: true,
+    images: ["https://res.cloudinary.com/demo/image/upload/v1/sample.jpg"],
+  },
+];
+
 vi.mock("@/hooks/useProperties", () => ({
   PROPERTIES_QUERY_KEY: ["properties"],
   useProperties: () => ({
-    data: [
-      {
-        id: "prop-1",
-        title: "2 BHK Flat in Mavdi",
-        type: "Flat",
-        status: "For Rent",
-        price: 14000,
-        location: "Mavdi",
-        is_featured: true,
-        images: ["https://res.cloudinary.com/demo/image/upload/v1/sample.jpg"],
-      },
-    ],
+    data: MOCK_PROPERTIES,
     isLoading: false,
   }),
   useProperty: () => ({
-    property: {
-      id: "prop-1",
-      title: "2 BHK Flat in Mavdi",
-      type: "Flat",
-      status: "For Rent",
-      price: 14000,
-      location: "Mavdi",
-      images: ["https://res.cloudinary.com/demo/image/upload/v1/sample.jpg"],
-    },
-    allProperties: [],
+    property: MOCK_PROPERTIES[0],
+    allProperties: MOCK_PROPERTIES,
     isLoading: false,
   }),
 }));

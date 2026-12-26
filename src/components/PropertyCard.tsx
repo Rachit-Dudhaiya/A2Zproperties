@@ -270,7 +270,15 @@ const PropertyCard = ({ property, index = 0 }: Props) => {
                 e.stopPropagation();
                 if (unavailable) return;
                 const bookingPath = `/book?propertyId=${encodeURIComponent(property.id)}`;
-                if (window.localStorage.getItem("a2z_auth_user")) {
+                let hasLocalUser = false;
+                try {
+                  hasLocalUser = Boolean(
+                    typeof window !== "undefined" && window.localStorage?.getItem?.("a2z_auth_user")
+                  );
+                } catch {
+                  hasLocalUser = false;
+                }
+                if (hasLocalUser) {
                   navigate(bookingPath);
                 } else {
                   navigate(`/auth?redirect=${encodeURIComponent(bookingPath)}`);

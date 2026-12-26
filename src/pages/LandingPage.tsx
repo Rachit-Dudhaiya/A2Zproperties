@@ -13,11 +13,11 @@ import {
   OFFICE_ADDRESS,
   OFFICE_HOURS,
   OFFICE_MAP_URL,
-  VISIT_CHARGE,
 } from "@/lib/data";
 import { buildWhatsAppUrl, formatTelHref } from "@/lib/whatsapp";
 import { isPropertyUnavailable } from "@/lib/properties";
 import { useProperties } from "@/hooks/useProperties";
+import { useOfferSettings } from "@/hooks/useOfferSettings";
 import {
   MapPin,
   Phone,
@@ -44,6 +44,7 @@ export default function LandingPage({ slugOverride }: LandingPageProps) {
   const pageData: LandingPageData | undefined = LANDING_PAGES[slug];
 
   const { data: properties = [], isLoading: loading } = useProperties();
+  const { data: offer } = useOfferSettings();
   const [openFaq, setOpenFaq] = useState<number | null>(0);
 
   useEffect(() => {
@@ -304,10 +305,10 @@ export default function LandingPage({ slugOverride }: LandingPageProps) {
                   <ShieldCheck className="h-3.5 w-3.5" /> 100% Genuine Physical Inspection
                 </span>
                 <h2 className="text-2xl sm:text-3xl font-display font-bold text-white">
-                  Want an In-Person Property Visit?
+                  {offer.landingCtaTitle}
                 </h2>
                 <p className="text-sm text-white/80 max-w-xl">
-                  Your first guided site visit is <strong className="text-accent">FREE</strong>. Every later site visit costs ₹{VISIT_CHARGE}. No fake pictures, zero misrepresentation.
+                  {offer.landingCtaDescription}
                 </p>
                 {/* Standard Contact details */}
                 <p className="text-sm font-semibold text-accent pt-1">
@@ -328,7 +329,7 @@ export default function LandingPage({ slugOverride }: LandingPageProps) {
               <div className="flex flex-col sm:flex-row items-center gap-3">
                 <Link to="/book">
                   <Button className="group h-12 px-7 bg-amber-400 hover:bg-amber-300 text-stone-950 font-bold shadow-md hover:shadow-lg rounded-full border border-amber-300/80 transition-all duration-300 hover:-translate-y-0.5 hover:scale-[1.02] active:scale-95 text-sm sm:text-base flex items-center justify-center cursor-pointer focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-primary">
-                    <CalendarCheck className="h-4 w-4 mr-2 text-stone-950 transition-transform duration-300 group-hover:scale-110" /> Book First Visit Free
+                    <CalendarCheck className="h-4 w-4 mr-2 text-stone-950 transition-transform duration-300 group-hover:scale-110" /> {offer.ctaButtonText}
                   </Button>
                 </Link>
                 <a

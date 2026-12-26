@@ -16,7 +16,9 @@ import {
   Home,
   ShieldCheck,
   Instagram,
+  Clock,
 } from "lucide-react";
+import VisitSlotScheduleEditor from "@/components/VisitSlotScheduleEditor";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -79,6 +81,8 @@ const defaultForm = {
   visit_charge_enabled: false,
   visit_charge: VISIT_CHARGE,
   visit_charge_description: DEFAULT_VISIT_CHARGE_DESCRIPTION,
+  visit_slots_mode: "default" as "default" | "custom",
+  visit_slots: [] as string[],
 };
 
 const AddEditProperty = () => {
@@ -147,6 +151,8 @@ const AddEditProperty = () => {
                   : VISIT_CHARGE,
               visit_charge_description:
                 d.visit_charge_description || DEFAULT_VISIT_CHARGE_DESCRIPTION,
+              visit_slots_mode: d.visit_slots_mode === "custom" ? "custom" : "default",
+              visit_slots: Array.isArray(d.visit_slots) ? d.visit_slots : [],
             });
           }
         } catch (err) {
@@ -309,6 +315,14 @@ const AddEditProperty = () => {
       toast({ title: "Please fill required fields", description: firstError, variant: "destructive" });
       return;
     }
+    if (form.visit_slots_mode === "custom" && form.visit_slots.length === 0) {
+      toast({
+        title: "Visit slots required",
+        description: "Select at least 1 custom visit time slot or choose All Default Slots Available.",
+        variant: "destructive",
+      });
+      return;
+    }
 
     const walkthrough = form.has_walkthrough && form.video_url?.trim() ? form.video_url.trim() : null;
 
@@ -350,6 +364,8 @@ const AddEditProperty = () => {
         ? Math.max(0, Math.round(Number(form.visit_charge || 0)))
         : null,
       visit_charge_description: form.visit_charge_description?.trim() || null,
+      visit_slots_mode: form.visit_slots_mode,
+      visit_slots: form.visit_slots_mode === "custom" ? form.visit_slots : null,
     };
 
     try {
@@ -1083,7 +1099,32 @@ const AddEditProperty = () => {
               </div>
             </div>
 
-            {/* Card 5: Video Walkthrough / Instagram Reel */}
+            {/* Card 5: Site Visit Available Time Slots */}
+            <div className="bg-card rounded-3xl border border-border p-6 sm:p-8 shadow-sm space-y-4">
+              <div className="flex items-center gap-2.5 pb-2 border-b border-border">
+                <Clock className="h-5 w-5 text-primary" />
+                <div>
+                  <h2 className="text-base font-bold text-foreground">Site Visit Available Time Slots</h2>
+                  <p className="text-xs text-muted-foreground">
+                    Allow all default booking hours or restrict site visits to specific time windows (e.g. 10 AM – 1 PM and 6 PM – 8 PM).
+                  </p>
+                </div>
+              </div>
+
+              <VisitSlotScheduleEditor
+                mode={form.visit_slots_mode}
+                slots={form.visit_slots}
+                onChange={({ mode, slots }) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    visit_slots_mode: mode,
+                    visit_slots: slots,
+                  }))
+                }
+              />
+            </div>
+
+            {/* Card 6: Video Walkthrough / Instagram Reel */}
             <div className="bg-card rounded-3xl border border-border p-6 sm:p-8 shadow-sm space-y-4">
               <div className="flex items-center justify-between gap-4">
                 <div className="space-y-1">

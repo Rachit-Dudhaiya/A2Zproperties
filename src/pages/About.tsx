@@ -19,8 +19,9 @@ import Footer from "@/components/Footer";
 import { Button } from "@/components/ui/button";
 import SEO from "@/components/SEO";
 import { MAIN_PHONE, MAIN_PHONE_DISPLAY, SECONDARY_PHONE, SECONDARY_PHONE_DISPLAY, OFFICE_ADDRESS, OFFICE_HOURS } from "@/lib/data";
+import { useOfferSettings } from "@/hooks/useOfferSettings";
 
-const VALUES = [
+const STATIC_VALUES = [
   {
     icon: ShieldCheck,
     title: "100% Verified Truth",
@@ -33,6 +34,7 @@ const VALUES = [
   },
   {
     icon: Clock,
+    id: "assisted-visit",
     title: "Assisted Site Visits",
     desc: "We value your schedule. Our structured ₹200 visit model allows you to tour up to 3 shortlisted properties with a dedicated chaperone.",
   },
@@ -51,6 +53,13 @@ const MILESTONES = [
 ];
 
 export default function About() {
+  const { data: offer } = useOfferSettings();
+  const values = STATIC_VALUES.map((item) =>
+    item.id === "assisted-visit"
+      ? { ...item, title: offer.aboutVisitTitle, desc: offer.aboutVisitDescription }
+      : item
+  );
+
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col">
       <SEO
@@ -191,9 +200,9 @@ export default function About() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            {VALUES.map((val) => (
+            {values.map((val) => (
               <div
-                key={val.title}
+                key={val.id || val.title}
                 className="bg-card rounded-2xl p-6 border border-border shadow-card hover:shadow-card-hover transition-all duration-300 flex flex-col justify-between"
               >
                 <div>

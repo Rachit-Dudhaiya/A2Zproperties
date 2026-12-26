@@ -10,12 +10,16 @@ import {
   getPropertyVisitChargeConfig,
   resolveVisitChargeForProperties,
   DEFAULT_VISIT_CHARGE_DESCRIPTION,
+  getSlotsInRange,
+  getPropertyVisitSlotsConfig,
+  resolveAvailableVisitSlots,
 } from "@/lib/properties";
 import { parseIstSlotDateTime, isSlotPast, generateGoogleCalendarUrl } from "@/lib/calendar";
 import { buildBookingWhatsAppMessage, buildWhatsAppUrl, formatTelHref, toWaNumber } from "@/lib/whatsapp";
 import { formatPrice, toTitleCase, getOptimizedCloudinaryUrl } from "@/lib/data";
 import { resolveApiBaseUrl } from "@/lib/notifications";
 import { isValidPhone, isValidEmail } from "@/lib/validation";
+import { DEFAULT_OFFER_SETTINGS, normalizeOfferSettings } from "@/lib/offers";
 
 describe("properties helpers", () => {
   const sampleProperties = [
@@ -144,6 +148,60 @@ describe("properties helpers", () => {
     expect(bundleResult.amount).toBe(200);
     expect(bundleResult.description).toContain("Promotional zero-fee visit");
     expect(bundleResult.description).toContain("Owner key coordination");
+  });
+
+  it("normalizes dynamic offer settings with defaults when blank or missing", () => {
+    expect(normalizeOfferSettings(null)).toEqual(DEFAULT_OFFER_SETTINGS);
+
+    const updated = normalizeOfferSettings({
+      homeCtaTitle: "Weekend Free Guided Visits",
+      aboutVisitDescription: "Updated assisted visit description",
+      ctaButtonText: "   ",
+    });
+
+    expect(updated.homeCtaTitle).toBe("Weekend Free Guided Visits");
+    expect(updated.aboutVisitDescription).toBe("Updated assisted visit description");
+    expect(updated.ctaButtonText).toBe(DEFAULT_OFFER_SETTINGS.ctaButtonText);
+  });
+
+  it("expands time ranges and resolves custom vs default property visit slots", () => {
+    const morningWindow = getSlotsInRange("10:00 AM", "1:00 PM");
+    const eveningWindow = getSlotsInRange("6:00 PM", "8:00 PM");
+
+    expect(morningWindow).toEqual([
+      "10:00 AM",
+      "10:30 AM",
+      "11:00 AM",
+      "11:30 AM",
+      "12:00 PM",
+      "12:30 PM",
+      "1:00 PM",
+    ]);
+    expect(eveningWindow).toEqual(["6:00 PM", "6:30 PM", "7:00 PM", "7:30 PM", "8:00 PM"]);
+
+    const defaultProp = sampleProperties[0];
+    expect(getPropertyVisitSlotsConfig(defaultProp).mode).toBe("default");
+    expect(resolveAvailableVisitSlots([defaultProp]).hasCustomSchedule).toBe(false);
+    expect(resolveAvailableVisitSlots([defaultProp]).allowedSlots).toHaveLength(20);
+
+    const customProp = {
+      ...sampleProperties[0],
+      visit_slots_mode: "custom" as const,
+      visit_slots: [...morningWindow, ...eveningWindow],
+    };
+
+    const resolvedCustom = resolveAvailableVisitSlots([customProp, defaultProp]);
+    expect(resolvedCustom.hasCustomSchedule).toBe(true);
+    expect(resolvedCustom.allowedSlots).toEqual([...morningWindow, ...eveningWindow]);
+    expect(resolvedCustom.allowedSlots).not.toContain("4:00 PM");
+    expect(resolvedCustom.allowedSlots).not.toContain("9:00 PM");
+
+    const eveningOnlyProp = {
+      ...sampleProperties[2],
+      visit_slots_mode: "custom" as const,
+      visit_slots: eveningWindow,
+    };
+    expect(resolveAvailableVisitSlots([customProp, eveningOnlyProp]).allowedSlots).toEqual(eveningWindow);
   });
 });
 

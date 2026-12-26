@@ -23,8 +23,15 @@ import {
   ChevronRight,
   ExternalLink,
   MapPin,
+  Tag,
+  Save,
+  Clock,
+  ArrowRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -53,6 +60,7 @@ import { auth, db } from "@/integrations/firebase/client";
 import {
   doc as fsDoc,
   deleteDoc,
+  setDoc,
   updateDoc,
   collection,
   query as fsQuery,
@@ -60,10 +68,31 @@ import {
   onSnapshot,
   getDocs as fsGetDocs,
   writeBatch,
+  serverTimestamp,
 } from "firebase/firestore";
-import { BUSINESS_CITY, formatPrice } from "@/lib/data";
-import { getPropertyAvailabilityLabel, isPropertyUnavailable } from "@/lib/properties";
+import {
+  BUSINESS_CITY,
+  MAIN_PHONE_DISPLAY,
+  OFFICE_ADDRESS,
+  OFFICE_HOURS,
+  SECONDARY_PHONE_DISPLAY,
+  formatPrice,
+} from "@/lib/data";
+import {
+  getPropertyAvailabilityLabel,
+  getPropertyVisitSlotsConfig,
+  isPropertyUnavailable,
+} from "@/lib/properties";
+import VisitSlotScheduleEditor from "@/components/VisitSlotScheduleEditor";
 import { PROPERTIES_QUERY_KEY } from "@/hooks/useProperties";
+import {
+  DEFAULT_OFFER_SETTINGS,
+  OFFER_SETTINGS_COLLECTION,
+  OFFER_SETTINGS_DOC_ID,
+  normalizeOfferSettings,
+  type OfferSettings,
+} from "@/lib/offers";
+import { OFFER_SETTINGS_QUERY_KEY, useOfferSettings } from "@/hooks/useOfferSettings";
 import { resolveApiBaseUrl } from "@/lib/notifications";
 import { useQueryClient } from "@tanstack/react-query";
 import { generateGoogleCalendarUrl } from "@/lib/calendar";
@@ -95,6 +124,98 @@ const Dashboard = () => {
   const [filterDate, setFilterDate] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const isMobile = useIsMobile();
+  const { data: liveOfferSettings } = useOfferSettings();
+  const [offerForm, setOfferForm] = useState<OfferSettings>(DEFAULT_OFFER_SETTINGS);
+  const [savingOffer, setSavingOffer] = useState(false);
+  const [slotEditorProperty, setSlotEditorProperty] = useState<any | null>(null);
+  const [slotEditorMode, setSlotEditorMode] = useState<"default" | "custom">("default");
+  const [slotEditorSlots, setSlotEditorSlots] = useState<string[]>([]);
+  const [savingSlotSchedule, setSavingSlotSchedule] = useState(false);
+
+  const openVisitSlotEditor = (prop: any) => {
+    const cfg = getPropertyVisitSlotsConfig(prop);
+    setSlotEditorProperty(prop);
+    setSlotEditorMode(cfg.mode);
+    setSlotEditorSlots(cfg.slots);
+  };
+
+  const handleSavePropertyVisitSlots = async () => {
+    if (!db || !slotEditorProperty) return;
+    if (slotEditorMode === "custom" && slotEditorSlots.length === 0) {
+      toast({
+        title: "Visit slots required",
+        description: "Select at least 1 custom slot or switch to All Default Slots Available.",
+        variant: "destructive",
+      });
+      return;
+    }
+    setSavingSlotSchedule(true);
+    try {
+      await updateDoc(fsDoc(db, "properties", slotEditorProperty.id), {
+        visit_slots_mode: slotEditorMode,
+        visit_slots: slotEditorMode === "custom" ? slotEditorSlots : null,
+        updatedAt: serverTimestamp(),
+      });
+      await queryClient.invalidateQueries({ queryKey: PROPERTIES_QUERY_KEY });
+      toast({
+        title: "Site visit slots updated",
+        description:
+          slotEditorMode === "default"
+            ? `${slotEditorProperty.title}: All default slots are now available.`
+            : `${slotEditorProperty.title}: ${slotEditorSlots.length} custom slot(s) enabled.`,
+      });
+      setSlotEditorProperty(null);
+    } catch (err: any) {
+      toast({
+        title: "Failed to update visit slots",
+        description: String(err?.message || err),
+        variant: "destructive",
+      });
+    } finally {
+      setSavingSlotSchedule(false);
+    }
+  };
+
+  useEffect(() => {
+    setOfferForm(liveOfferSettings);
+  }, [liveOfferSettings]);
+
+  const handleSaveOfferSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!db) return;
+    setSavingOffer(true);
+    try {
+      const normalized = normalizeOfferSettings(offerForm);
+      await setDoc(
+        fsDoc(db, OFFER_SETTINGS_COLLECTION, OFFER_SETTINGS_DOC_ID),
+        {
+          homeCtaTitle: normalized.homeCtaTitle,
+          homeCtaDescription: normalized.homeCtaDescription,
+          ctaButtonText: normalized.ctaButtonText,
+          landingCtaTitle: normalized.landingCtaTitle,
+          landingCtaDescription: normalized.landingCtaDescription,
+          aboutVisitTitle: normalized.aboutVisitTitle,
+          aboutVisitDescription: normalized.aboutVisitDescription,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      setOfferForm(normalized);
+      await queryClient.invalidateQueries({ queryKey: OFFER_SETTINGS_QUERY_KEY });
+      toast({
+        title: "Offer content updated",
+        description: "Landing page and About page offer details are now live.",
+      });
+    } catch (err: any) {
+      toast({
+        title: "Failed to save offer content",
+        description: String(err?.message || err),
+        variant: "destructive",
+      });
+    } finally {
+      setSavingOffer(false);
+    }
+  };
 
   useEffect(() => {
     if (!db) {
@@ -698,6 +819,14 @@ const Dashboard = () => {
                     </span>
                   )}
                 </TabsTrigger>
+
+                <TabsTrigger
+                  value="offers"
+                  className="rounded-xl px-4 py-2.5 text-xs sm:text-sm font-semibold data-[state=active]:bg-primary data-[state=active]:text-primary-foreground transition-all"
+                >
+                  <Tag className="h-4 w-4 mr-2" />
+                  Offers
+                </TabsTrigger>
               </TabsList>
             </div>
 
@@ -1280,6 +1409,23 @@ const Dashboard = () => {
                             </ContactMenu>
                           )}
                         </div>
+                        <div className="text-xs text-muted-foreground flex items-center justify-between gap-2 bg-muted/40 px-3 py-2 rounded-xl">
+                          <span className="font-medium text-foreground truncate">
+                            Visit Slots:{" "}
+                            {p.visit_slots_mode === "custom"
+                              ? `Custom (${Array.isArray(p.visit_slots) ? p.visit_slots.length : 0} slots)`
+                              : "All Default Slots"}
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => openVisitSlotEditor(p)}
+                            className="h-7 px-2 text-xs shrink-0"
+                          >
+                            <Clock className="h-3 w-3 mr-1 text-primary" />
+                            Configure
+                          </Button>
+                        </div>
                         <div className="flex items-center gap-2 pt-2 border-t border-border">
                           <Link to={`/property/${p.id}`}>
                             <Button size="sm" variant="outline" className="h-8 px-2.5 text-xs">
@@ -1317,6 +1463,7 @@ const Dashboard = () => {
                           <th className="text-left p-4">Monthly Rent / Price</th>
                           <th className="text-left p-4">Status</th>
                           <th className="text-left p-4">Owner</th>
+                          <th className="text-left p-4">Visit Slots</th>
                           <th className="text-right p-4">Actions</th>
                         </tr>
                       </thead>
@@ -1365,6 +1512,20 @@ const Dashboard = () => {
                                 <span className="text-xs text-muted-foreground">-</span>
                               )}
                             </td>
+                            <td className="p-4">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => openVisitSlotEditor(p)}
+                                className="h-8 px-2.5 text-xs font-medium"
+                                title="Configure available site visit time slots"
+                              >
+                                <Clock className="h-3.5 w-3.5 mr-1.5 text-primary" />
+                                {p.visit_slots_mode === "custom"
+                                  ? `Custom (${Array.isArray(p.visit_slots) ? p.visit_slots.length : 0})`
+                                  : "Default Slots"}
+                              </Button>
+                            </td>
                             <td className="p-4 text-right">
                               <div className="flex items-center justify-end gap-1.5">
                                 <Link to={`/property/${p.id}`}>
@@ -1392,7 +1553,7 @@ const Dashboard = () => {
                         ))}
                         {properties.length === 0 && (
                           <tr>
-                            <td colSpan={6} className="p-8 text-center text-muted-foreground text-sm">
+                            <td colSpan={7} className="p-8 text-center text-muted-foreground text-sm">
                               No property listings found.
                             </td>
                           </tr>
@@ -1577,9 +1738,331 @@ const Dashboard = () => {
                 )}
               </div>
             </TabsContent>
+
+            {/* TAB 6: DYNAMIC OFFER CONTENT */}
+            <TabsContent value="offers" className="space-y-6">
+              <form onSubmit={handleSaveOfferSettings} className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <div className="lg:col-span-7 bg-card rounded-3xl border border-border shadow-sm p-5 sm:p-7 space-y-6">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-border">
+                    <div>
+                      <h2 className="text-lg font-display font-bold text-foreground flex items-center gap-2">
+                        <Tag className="h-5 w-5 text-accent" />
+                        Offer &amp; Visit Content Manager
+                      </h2>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        Customize the offer banner shown on the Landing Page and the Assisted Site Visits card on the About Page.
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-9 px-3 text-xs shrink-0"
+                      onClick={() => {
+                        setOfferForm(DEFAULT_OFFER_SETTINGS);
+                        toast({
+                          title: "Defaults loaded",
+                          description: "Click Save Offer Changes to apply default copy.",
+                        });
+                      }}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
+                      Load Defaults
+                    </Button>
+                  </div>
+
+                  {/* Home / Landing Offer Banner */}
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <h3 className="text-xs font-mono uppercase tracking-widest text-primary font-bold">
+                        1. Home Page Offer Banner
+                      </h3>
+                      <Link
+                        to="/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
+                      >
+                        Open Home Page (/) <ExternalLink className="h-3 w-3" />
+                      </Link>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-semibold">Banner Heading</Label>
+                      <Input
+                        value={offerForm.homeCtaTitle}
+                        onChange={(e) => setOfferForm((prev) => ({ ...prev, homeCtaTitle: e.target.value }))}
+                        placeholder={DEFAULT_OFFER_SETTINGS.homeCtaTitle}
+                        className="h-11"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-semibold">Banner Description</Label>
+                      <Textarea
+                        rows={3}
+                        value={offerForm.homeCtaDescription}
+                        onChange={(e) => setOfferForm((prev) => ({ ...prev, homeCtaDescription: e.target.value }))}
+                        placeholder={DEFAULT_OFFER_SETTINGS.homeCtaDescription}
+                        className="text-sm resize-none"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-semibold">Action Button Text (Home &amp; Area Landing Pages)</Label>
+                      <Input
+                        value={offerForm.ctaButtonText}
+                        onChange={(e) => setOfferForm((prev) => ({ ...prev, ctaButtonText: e.target.value }))}
+                        placeholder={DEFAULT_OFFER_SETTINGS.ctaButtonText}
+                        className="h-11"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Area Landing Pages Banner */}
+                  <div className="pt-4 border-t border-border/70 space-y-4">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <h3 className="text-xs font-mono uppercase tracking-widest text-primary font-bold">
+                        2. Area Landing Pages Banner
+                      </h3>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {[
+                          { label: "/rent-mavdi", path: "/rent-mavdi" },
+                          { label: "/flats-for-rent-rajkot", path: "/flats-for-rent-rajkot" },
+                          { label: "/rent-150-feet-ring-road", path: "/rent-150-feet-ring-road" },
+                        ].map((item) => (
+                          <Link
+                            key={item.path}
+                            to={item.path}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-muted hover:bg-primary/10 text-[11px] font-medium text-primary border border-border transition-colors"
+                          >
+                            {item.label} <ExternalLink className="h-2.5 w-2.5" />
+                          </Link>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-semibold">Area Page Heading</Label>
+                      <Input
+                        value={offerForm.landingCtaTitle}
+                        onChange={(e) => setOfferForm((prev) => ({ ...prev, landingCtaTitle: e.target.value }))}
+                        placeholder={DEFAULT_OFFER_SETTINGS.landingCtaTitle}
+                        className="h-11"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-semibold">Area Page Description</Label>
+                      <Textarea
+                        rows={2}
+                        value={offerForm.landingCtaDescription}
+                        onChange={(e) => setOfferForm((prev) => ({ ...prev, landingCtaDescription: e.target.value }))}
+                        placeholder={DEFAULT_OFFER_SETTINGS.landingCtaDescription}
+                        className="text-sm resize-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* About Page Assisted Site Visits Card */}
+                  <div className="pt-4 border-t border-border/70 space-y-4">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <h3 className="text-xs font-mono uppercase tracking-widest text-primary font-bold">
+                        3. About Page — Assisted Site Visits Card
+                      </h3>
+                      <Link
+                        to="/about"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
+                      >
+                        Open About Page (/about) <ExternalLink className="h-3 w-3" />
+                      </Link>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-semibold">Card Title</Label>
+                      <Input
+                        value={offerForm.aboutVisitTitle}
+                        onChange={(e) => setOfferForm((prev) => ({ ...prev, aboutVisitTitle: e.target.value }))}
+                        placeholder={DEFAULT_OFFER_SETTINGS.aboutVisitTitle}
+                        className="h-11"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-semibold">Card Description</Label>
+                      <Textarea
+                        rows={3}
+                        value={offerForm.aboutVisitDescription}
+                        onChange={(e) => setOfferForm((prev) => ({ ...prev, aboutVisitDescription: e.target.value }))}
+                        placeholder={DEFAULT_OFFER_SETTINGS.aboutVisitDescription}
+                        className="text-sm resize-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="pt-2 flex justify-end">
+                    <Button
+                      type="submit"
+                      disabled={savingOffer}
+                      className="h-11 px-6 bg-accent text-accent-foreground font-bold shadow-md"
+                    >
+                      <Save className="h-4 w-4 mr-2" />
+                      {savingOffer ? "Saving Changes..." : "Save Offer Changes"}
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Live Preview Column */}
+                <div className="lg:col-span-5 space-y-5">
+                  <div className="bg-card rounded-3xl border border-border shadow-sm p-5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-mono uppercase tracking-wider text-muted-foreground font-semibold">
+                        1. Live Preview — Home Page Banner
+                      </span>
+                      <Link
+                        to="/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline shrink-0"
+                      >
+                        Visit / <ExternalLink className="h-3 w-3" />
+                      </Link>
+                    </div>
+                    <div className="bg-hero text-primary-foreground rounded-2xl p-6 text-center space-y-3">
+                      <h4 className="text-xl font-display font-bold text-white leading-snug">
+                        {offerForm.homeCtaTitle || DEFAULT_OFFER_SETTINGS.homeCtaTitle}
+                      </h4>
+                      <p className="text-xs text-white/80 leading-relaxed">
+                        {offerForm.homeCtaDescription || DEFAULT_OFFER_SETTINGS.homeCtaDescription}
+                      </p>
+                      <div className="pt-1 flex flex-wrap items-center justify-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 h-9 px-5 rounded-full bg-accent text-accent-foreground text-xs font-semibold">
+                          {offerForm.ctaButtonText || DEFAULT_OFFER_SETTINGS.ctaButtonText}
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </span>
+                        <span className="inline-flex items-center h-9 px-4 rounded-full border border-white/25 bg-white/10 text-white text-xs">
+                          WhatsApp Inquiry
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-card rounded-3xl border border-border shadow-sm p-5 space-y-3">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-xs font-mono uppercase tracking-wider text-muted-foreground font-semibold">
+                        2. Live Preview — Area Landing Banner
+                      </span>
+                      <Link
+                        to="/rent-mavdi"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline shrink-0"
+                      >
+                        Visit /rent-mavdi <ExternalLink className="h-3 w-3" />
+                      </Link>
+                    </div>
+                    <div className="bg-primary/95 dark:bg-card border border-primary-foreground/15 text-primary-foreground rounded-2xl p-5 space-y-3 text-left">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 text-accent text-[11px] font-semibold">
+                        <ShieldCheck className="h-3 w-3" /> 100% Genuine Physical Inspection
+                      </span>
+                      <h4 className="text-lg font-display font-bold text-white leading-snug">
+                        {offerForm.landingCtaTitle || DEFAULT_OFFER_SETTINGS.landingCtaTitle}
+                      </h4>
+                      <p className="text-xs text-white/80 leading-relaxed">
+                        {offerForm.landingCtaDescription || DEFAULT_OFFER_SETTINGS.landingCtaDescription}
+                      </p>
+                      <p className="text-xs font-semibold text-accent">
+                        Call / WhatsApp: {MAIN_PHONE_DISPLAY} · Also: {SECONDARY_PHONE_DISPLAY}
+                      </p>
+                      <p className="text-[10px] text-white/70 leading-snug">
+                        Address: {OFFICE_ADDRESS} • Hours: {OFFICE_HOURS}
+                      </p>
+                      <div className="pt-1 flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-amber-400 text-stone-950 text-xs font-bold">
+                          <Calendar className="h-3.5 w-3.5" />
+                          {offerForm.ctaButtonText || DEFAULT_OFFER_SETTINGS.ctaButtonText}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl border border-white/25 bg-white/10 text-white text-xs font-semibold">
+                          <MessageSquare className="h-3.5 w-3.5" /> WhatsApp Inquiry
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-card rounded-3xl border border-border shadow-sm p-5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-mono uppercase tracking-wider text-muted-foreground font-semibold">
+                        3. Live Preview — About Page Card
+                      </span>
+                      <Link
+                        to="/about"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline shrink-0"
+                      >
+                        Visit /about <ExternalLink className="h-3 w-3" />
+                      </Link>
+                    </div>
+                    <div className="bg-background rounded-2xl p-5 border border-border shadow-card">
+                      <div className="w-11 h-11 rounded-xl bg-primary/10 text-primary dark:text-accent flex items-center justify-center mb-4">
+                        <Clock className="h-5 w-5" />
+                      </div>
+                      <h4 className="font-display font-bold text-lg text-foreground mb-1.5">
+                        {offerForm.aboutVisitTitle || DEFAULT_OFFER_SETTINGS.aboutVisitTitle}
+                      </h4>
+                      <p className="text-muted-foreground text-sm leading-relaxed">
+                        {offerForm.aboutVisitDescription || DEFAULT_OFFER_SETTINGS.aboutVisitDescription}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </form>
+            </TabsContent>
           </Tabs>
         </div>
       </main>
+
+      <Dialog
+        open={Boolean(slotEditorProperty)}
+        onOpenChange={(open) => {
+          if (!open) setSlotEditorProperty(null);
+        }}
+      >
+        <DialogContent className="max-w-2xl max-h-[88vh] flex flex-col overflow-hidden">
+          <DialogHeader className="shrink-0 pb-2 border-b border-border">
+            <DialogTitle className="flex items-center gap-2">
+              <Clock className="h-5 w-5 text-primary" />
+              Site Visit Time Slots
+            </DialogTitle>
+            <DialogDescription>
+              {slotEditorProperty?.title || "Configure available booking time slots for this property."}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="overflow-y-auto pr-1 py-2 flex-1">
+            <VisitSlotScheduleEditor
+              mode={slotEditorMode}
+              slots={slotEditorSlots}
+              onChange={({ mode, slots }) => {
+                setSlotEditorMode(mode);
+                setSlotEditorSlots(slots);
+              }}
+            />
+          </div>
+
+          <div className="shrink-0 pt-3 border-t border-border flex items-center justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setSlotEditorProperty(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={savingSlotSchedule}
+              onClick={handleSavePropertyVisitSlots}
+              className="bg-accent text-accent-foreground font-semibold"
+            >
+              <Save className="h-4 w-4 mr-2" />
+              {savingSlotSchedule ? "Saving..." : "Save Visit Slots"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Footer />
     </div>

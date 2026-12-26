@@ -32,6 +32,7 @@ import {
   isPropertyUnavailable,
   normalizePropertyCategory,
   normalizePropertyIntent,
+  resolveAvailableVisitSlots,
   resolveVisitChargeForProperties,
 } from "@/lib/properties";
 import { useProperties } from "@/hooks/useProperties";
@@ -125,6 +126,11 @@ export default function BookSlot() {
     () => resolveVisitChargeForProperties(selectedPropertiesList, isFirstBooking),
     [selectedPropertiesList, isFirstBooking]
   );
+  const slotSchedule = useMemo(
+    () => resolveAvailableVisitSlots(selectedPropertiesList),
+    [selectedPropertiesList]
+  );
+  const allowedSlotSet = useMemo(() => new Set(slotSchedule.allowedSlots), [slotSchedule.allowedSlots]);
   const totalDueNow = visitChargeResolution.amount;
   const isFreeVisit = totalDueNow === 0;
 
@@ -338,6 +344,19 @@ export default function BookSlot() {
     })();
   }, [date, selectedPropertyId, selectedPropertyIds, catalogProperties]);
 
+  useEffect(() => {
+    if (slot && !allowedSlotSet.has(slot)) {
+      setSlot("");
+    }
+    if (slotSchedule.hasCustomSchedule) {
+      if (timePeriodTab === "morning" && slotSchedule.morningSlots.length === 0 && slotSchedule.eveningSlots.length > 0) {
+        setTimePeriodTab("evening");
+      } else if (timePeriodTab === "evening" && slotSchedule.eveningSlots.length === 0 && slotSchedule.morningSlots.length > 0) {
+        setTimePeriodTab("morning");
+      }
+    }
+  }, [slot, allowedSlotSet, slotSchedule, timePeriodTab]);
+
   // Validation per step
   const validateStep1 = () => {
     const errs: { date?: string; slot?: string } = {};
@@ -347,6 +366,7 @@ export default function BookSlot() {
     }
     if (!date) errs.date = "Please select a visit date.";
     if (!slot) errs.slot = "Please select an available time slot.";
+    else if (!allowedSlotSet.has(slot)) errs.slot = "Selected slot is not available for this property.";
     setErrors((prev) => ({ ...prev, ...errs }));
     return Object.keys(errs).length === 0;
   };
@@ -403,6 +423,7 @@ export default function BookSlot() {
     else if (!isValidPhone(phone)) nextErrors.phone = "Enter a valid phone number";
     if (!date) nextErrors.date = "Visit date is required";
     if (!slot) nextErrors.slot = "Please select a time slot";
+    else if (!allowedSlotSet.has(slot)) nextErrors.slot = "Selected slot is not available for this property";
     if (!caste.trim()) nextErrors.caste = "Caste / Community is required";
     if (!isFreeVisit && paymentMethod === "online" && !paymentScreenshot) nextErrors.screenshot = "Payment screenshot is required";
     if (!agree) nextErrors.agree = isFreeVisit
@@ -809,13 +830,28 @@ export default function BookSlot() {
                     </div>
 
                     {/* Slots Grid */}
+                    {slotSchedule.hasCustomSchedule && (
+                      <div className="rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-[11px] text-muted-foreground">
+                        {slotSchedule.allowedSlots.length > 0 ? (
+                          <span>
+                            Showing custom visit hours set for the selected property ({slotSchedule.allowedSlots.length} slot(s) available).
+                          </span>
+                        ) : (
+                          <span className="text-destructive font-medium">
+                            Selected properties do not share a common available visit time slot. Remove an extra property to continue.
+                          </span>
+                        )}
+                      </div>
+                    )}
+
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                       {(timePeriodTab === "morning" ? TIME_SLOTS_MORNING : TIME_SLOTS_EVENING).map((s) => {
                         const isPast = date ? isSlotPast(date, s) : false;
+                        const isAllowedByProperty = allowedSlotSet.has(s);
 
                         const takenCount = bookedSlots[s] || 0;
                         const isFull = takenCount >= SLOT_CAPACITY;
-                        const isDisabled = isPast || isFull;
+                        const isDisabled = !isAllowedByProperty || isPast || isFull;
                         const isSelected = slot === s;
 
                         return (
@@ -841,7 +877,9 @@ export default function BookSlot() {
                           >
                             <div className="text-xs font-semibold">{s}</div>
                             <div className="text-[10px] mt-1 font-medium">
-                              {isPast ? (
+                              {!isAllowedByProperty ? (
+                                <span className="text-muted-foreground">Not Available</span>
+                              ) : isPast ? (
                                 <span className="text-muted-foreground">Passed</span>
                               ) : isFull ? (
                                 <span className="text-destructive font-semibold">Fully Booked</span>

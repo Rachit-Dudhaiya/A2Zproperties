@@ -1,4 +1,4 @@
-import { VISIT_CHARGE } from "@/lib/data";
+import { ALL_TIME_SLOTS, TIME_SLOTS_EVENING, TIME_SLOTS_MORNING, VISIT_CHARGE } from "@/lib/data";
 
 export const DEFAULT_VISIT_CHARGE_DESCRIPTION =
   "Covers accompanied in-person site visit, key & owner coordination, and dedicated advisor support for up to 3 shortlisted properties.";
@@ -60,6 +60,8 @@ export interface PropertyRecord {
   visit_charge_enabled?: boolean | null;
   visit_charge?: number | string | null;
   visit_charge_description?: string | null;
+  visit_slots_mode?: "default" | "custom" | null;
+  visit_slots?: string[] | null;
   createdAt?: { seconds?: number } | any;
   updatedAt?: { seconds?: number } | any;
 }
@@ -356,5 +358,88 @@ export function resolveVisitChargeForProperties(
     isCustomPropertyCharge: false,
     isFreeByFirstVisit: isFirstBooking,
     description: customDesc || DEFAULT_VISIT_CHARGE_DESCRIPTION,
+  };
+}
+
+export function parseSlotToMinutes(timeSlot: string): number | null {
+  const match = String(timeSlot || "")
+    .trim()
+    .match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (!match) return null;
+  let hh = Number(match[1]) % 12;
+  const mm = Number(match[2]);
+  if (match[3].toUpperCase() === "PM") hh += 12;
+  return hh * 60 + mm;
+}
+
+export function getSlotsInRange(startSlot: string, endSlot: string): string[] {
+  const startMin = parseSlotToMinutes(startSlot);
+  const endMin = parseSlotToMinutes(endSlot);
+  if (startMin === null || endMin === null) return [];
+  const low = Math.min(startMin, endMin);
+  const high = Math.max(startMin, endMin);
+  return ALL_TIME_SLOTS.filter((s) => {
+    const mins = parseSlotToMinutes(s);
+    return mins !== null && mins >= low && mins <= high;
+  });
+}
+
+export interface PropertyVisitSlotsConfig {
+  mode: "default" | "custom";
+  slots: string[];
+}
+
+export function getPropertyVisitSlotsConfig(
+  property?: Partial<PropertyRecord> | null
+): PropertyVisitSlotsConfig {
+  if (property?.visit_slots_mode === "custom") {
+    const rawSet = new Set(Array.isArray(property.visit_slots) ? property.visit_slots : []);
+    return {
+      mode: "custom",
+      slots: ALL_TIME_SLOTS.filter((s) => rawSet.has(s)),
+    };
+  }
+  return {
+    mode: "default",
+    slots: [...ALL_TIME_SLOTS],
+  };
+}
+
+export interface ResolvedVisitSlots {
+  hasCustomSchedule: boolean;
+  allowedSlots: string[];
+  morningSlots: string[];
+  eveningSlots: string[];
+}
+
+export function resolveAvailableVisitSlots(
+  properties: Array<Partial<PropertyRecord> | null | undefined>
+): ResolvedVisitSlots {
+  const valid = (properties || []).filter(Boolean) as Array<Partial<PropertyRecord>>;
+  const customConfigs = valid
+    .map((p) => getPropertyVisitSlotsConfig(p))
+    .filter((cfg) => cfg.mode === "custom");
+
+  if (customConfigs.length === 0) {
+    return {
+      hasCustomSchedule: false,
+      allowedSlots: [...ALL_TIME_SLOTS],
+      morningSlots: [...TIME_SLOTS_MORNING],
+      eveningSlots: [...TIME_SLOTS_EVENING],
+    };
+  }
+
+  let allowed = [...ALL_TIME_SLOTS];
+  for (const cfg of customConfigs) {
+    const set = new Set(cfg.slots);
+    allowed = allowed.filter((s) => set.has(s));
+  }
+
+  const allowedSet = new Set(allowed);
+  return {
+    hasCustomSchedule: true,
+    allowedSlots: allowed,
+    morningSlots: TIME_SLOTS_MORNING.filter((s) => allowedSet.has(s)),
+    eveningSlots: TIME_SLOTS_EVENING.filter((s) => allowedSet.has(s)),
   };
 }

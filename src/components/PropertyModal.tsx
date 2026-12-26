@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogTrigger } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { db, getIdToken } from "@/integrations/firebase/client";
+import { db } from "@/integrations/firebase/client";
+import { notifyAdmin } from "@/lib/notifications";
 import { doc as fsDoc, getDoc as fsGetDoc, addDoc, collection, serverTimestamp } from "firebase/firestore";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -94,31 +95,12 @@ export default function PropertyModal({ propertyId, trigger }: Props) {
         total: VISIT_CHARGE,
       });
 
-      try {
-        await addDoc(collection(db, "notifications"), {
-          type: "booking",
-          refId: bkRef.id,
-          title: "New Booking",
-          message: `${name} • ${phone}`,
-          read: false,
-          createdAt: serverTimestamp(),
-        });
-        try {
-          const fnUrl = import.meta.env.VITE_FUNCTIONS_URL || "/api";
-          const token = await getIdToken();
-          const headers: Record<string, string> = { "Content-Type": "application/json" };
-          if (token) headers.Authorization = `Bearer ${token}`;
-          await fetch(`${fnUrl.replace(/\/$/, '')}/sendNotification`, {
-            method: "POST",
-            headers,
-            body: JSON.stringify({ type: "booking", refId: bkRef.id, title: "New Booking", message: `${name} • ${phone}` }),
-          });
-        } catch (e) {
-          console.warn("sendNotification call failed", e);
-        }
-      } catch (e) {
-        console.warn("notification create failed", e);
-      }
+      await notifyAdmin({
+        type: "booking",
+        refId: bkRef.id,
+        title: "New Site Visit Booking",
+        message: `${name} • ${phone}`,
+      });
       toast({ title: "Booked", description: "Your slot request is recorded." });
       setOpen(false);
     } catch (err: any) {

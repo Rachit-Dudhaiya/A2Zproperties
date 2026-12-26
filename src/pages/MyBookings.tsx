@@ -30,7 +30,6 @@ import {
   collection,
   query as fsQuery,
   where as fsWhere,
-  orderBy as fsOrderBy,
   getDocs as fsGetDocs,
 } from "firebase/firestore";
 import { generateGoogleCalendarUrl } from "@/lib/calendar";
@@ -87,19 +86,8 @@ const MyBookings = () => {
     setLoading(true);
     try {
       if (db) {
-        let bsnap;
-        try {
-          const bq = fsQuery(
-            collection(db, "bookings"),
-            fsWhere("user_id", "==", user.id),
-            fsOrderBy("createdAt", "desc")
-          );
-          bsnap = await fsGetDocs(bq);
-        } catch (e: any) {
-          console.warn("Bookings query fallback to simple query:", e?.message || e);
-          const simpleQ = fsQuery(collection(db, "bookings"), fsWhere("user_id", "==", user.id));
-          bsnap = await fsGetDocs(simpleQ);
-        }
+        const bq = fsQuery(collection(db, "bookings"), fsWhere("user_id", "==", user.id));
+        const bsnap = await fsGetDocs(bq);
 
         const bk: any[] = [];
         bsnap.forEach((docSnap) => {

@@ -10,6 +10,11 @@ export function resolveApiBaseUrl(): string {
   const configured = (import.meta.env.VITE_FUNCTIONS_URL as string | undefined)?.trim();
   if (!configured) return "/api";
 
+  // Ignore known malformed Cloud Functions hostname if left in deployment env vars
+  if (/atozproperties-5ab23-us-central1\.cloudfunctions\.net/i.test(configured)) {
+    return "/api";
+  }
+
   const isLocalTarget = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(configured);
   if (isLocalTarget) {
     if (import.meta.env.DEV) {
@@ -19,6 +24,11 @@ export function resolveApiBaseUrl(): string {
     if (typeof window !== "undefined" && !["localhost", "127.0.0.1"].includes(window.location.hostname)) {
       return "/api";
     }
+  }
+
+  // Prevent browser Mixed Content block when an HTTPS page tries to fetch an http:// endpoint
+  if (typeof window !== "undefined" && window.location.protocol === "https:" && /^http:\/\//i.test(configured)) {
+    return "/api";
   }
 
   return configured.replace(/\/$/, "");

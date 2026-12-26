@@ -1,4 +1,6 @@
-import * as admin from "firebase-admin";
+import * as adminNs from "firebase-admin";
+
+const admin = ((adminNs as any).default ?? adminNs) as typeof adminNs;
 
 const initAdmin = () => {
   if (admin.apps.length) return;

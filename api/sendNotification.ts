@@ -1,4 +1,6 @@
-import * as admin from "firebase-admin";
+import * as adminNs from "firebase-admin";
+
+const admin = ((adminNs as any).default ?? adminNs) as typeof adminNs;
 
 const initAdmin = () => {
   if (admin.apps.length) return;
@@ -130,7 +132,7 @@ export default async function handler(req: any, res: any) {
     const resolvedTitle =
       title || (type === "booking" ? "New Site Visit Booking" : type === "inquiry" ? "New Property Inquiry" : "Notification");
 
-    const payload: admin.messaging.MulticastMessage = {
+    const payload: adminNs.messaging.MulticastMessage = {
       tokens,
       notification: {
         title: resolvedTitle,

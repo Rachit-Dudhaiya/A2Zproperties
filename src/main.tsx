@@ -1,10 +1,12 @@
 import { createRoot } from "react-dom/client";
 import App from "./App.tsx";
 import "./index.css";
-import Clarity from 
-"@microsoft/clarity";
+import Clarity from "@microsoft/clarity";
 
-Clarity.init("x0uculvs94");
+if (import.meta.env.PROD) {
+  Clarity.init("x0uculvs94");
+  Clarity.consentV2({ ad_Storage: "denied", analytics_Storage: "denied" });
+}
 
 function showOverlay(message: string) {
 	try {

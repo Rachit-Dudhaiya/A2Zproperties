@@ -7,7 +7,9 @@ import { AuthProvider, useAuth } from "@/hooks/useAuth";
 import ScrollToTop from "@/components/ScrollToTop";
 import "react-loading-skeleton/dist/skeleton.css";
 import { SkeletonTheme } from "react-loading-skeleton";
-import { onForegroundMessage, showDesktopNotification } from "./integrations/firebase/fcm";
+import { onForegroundMessage, registerAdminFcmToken, showDesktopNotification } from "./integrations/firebase/fcm";
+import { db } from "./integrations/firebase/client";
+import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
 import WhatsAppButton from "@/components/WhatsAppButton";
 import Loader from "@/components/Loader";
 import WebsitePreloader from "@/components/WebsitePreloader";
@@ -71,6 +73,56 @@ const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   if (loading) return <PageLoadingFallback />;
   if (!user) return <Navigate to="/auth" replace />;
   return <>{children}</>;
+};
+
+const AdminNotificationBridge = () => {
+  const { user, isAdmin } = useAuth();
+
+  // Keep admin FCM token registered regardless of which route the admin visits
+  useEffect(() => {
+    if (!user?.id || !isAdmin) return;
+    if (typeof window === "undefined" || !("Notification" in window)) return;
+    if (window.isSecureContext && window.Notification.permission === "granted") {
+      registerAdminFcmToken(user.id).catch((e) => console.warn("FCM register failed", e));
+    }
+  }, [user?.id, isAdmin]);
+
+  // Listen for new unread Firestore notifications across all routes while logged in as admin
+  useEffect(() => {
+    if (!db || !isAdmin) return;
+    let isInitial = true;
+    const notifsQ = query(collection(db, "notifications"), orderBy("createdAt", "desc"));
+    const unsub = onSnapshot(
+      notifsQ,
+      (snap) => {
+        if (!isInitial) {
+          snap.docChanges().forEach((change) => {
+            if (change.type === "added") {
+              const data = change.doc.data() as any;
+              if (!data?.read) {
+                const title = data?.title || "New Alert";
+                const message = data?.message || "Check the Dashboard Alerts tab for details.";
+                toast(title, { description: message });
+                void showDesktopNotification({
+                  title,
+                  body: message,
+                  url: "/dashboard",
+                  tag: data?.refId ? `${data?.type || "alert"}-${data.refId}` : `notif-${change.doc.id}`,
+                });
+              }
+            }
+          });
+        }
+        isInitial = false;
+      },
+      (err) => {
+        console.warn("Admin notification bridge error:", err);
+      }
+    );
+    return () => unsub();
+  }, [isAdmin]);
+
+  return null;
 };
 
 const AnimatedRoutes = () => {
@@ -181,6 +233,7 @@ const App = () => {
         <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <ScrollToTop />
           <AuthProvider>
+            <AdminNotificationBridge />
             <SkeletonTheme baseColor="#fdfdfd" highlightColor="#667ea0">
               <AnimatedRoutes />
             </SkeletonTheme>

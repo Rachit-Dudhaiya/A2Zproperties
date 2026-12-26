@@ -1,11 +1,11 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Menu, X, Phone, Building2, LogIn, LogOut, PlusCircle, ShieldCheck } from "lucide-react";
+import { Menu, X, Phone, LogIn, LogOut, PlusCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import ContactMenu from "@/components/ContactMenu";
 import { PHONE_NUMBER } from "@/lib/data";
 import { useAuth } from "@/hooks/useAuth";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 
 const Navbar = () => {
   const [open, setOpen] = useState(false);
@@ -14,6 +14,7 @@ const Navbar = () => {
   const navigate = useNavigate();
   const { user, isAdmin, signOut } = useAuth();
   const [logoError, setLogoError] = useState(false);
+  const headerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     let ticking = false;
@@ -36,6 +37,25 @@ const Navbar = () => {
     setOpen(false);
   }, [location.pathname]);
 
+  // Close mobile drawer on Escape or tap outside
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (headerRef.current && !headerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [open]);
+
   const navLinks = [
     { to: "/", label: "Home" },
     { to: "/properties", label: "Properties" },
@@ -52,10 +72,11 @@ const Navbar = () => {
 
   return (
     <header
-      className={`sticky top-0 z-50 transition-all duration-300 ${
+      ref={headerRef}
+      className={`sticky top-0 z-50 transition-[padding,background-color,box-shadow] duration-200 ${
         scrolled
           ? "bg-primary/95 dark:bg-card/95 backdrop-blur-md shadow-lg py-2.5 border-b border-primary-foreground/10"
-          : "bg-primary dark:bg-card/90 backdrop-blur-sm py-4 border-b border-transparent"
+          : "bg-primary dark:bg-card/95 py-4 border-b border-transparent"
       }`}
     >
       <div className="container mx-auto max-w-7xl px-4 sm:px-6 flex items-center justify-between">
@@ -185,8 +206,9 @@ const Navbar = () => {
 
         {/* Mobile Hamburger Trigger */}
         <button
-          className="lg:hidden p-2 rounded-xl text-primary-foreground hover:bg-primary-foreground/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent transition-colors"
-          onClick={() => setOpen(!open)}
+          type="button"
+          className="lg:hidden p-2 rounded-xl text-primary-foreground hover:bg-primary-foreground/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent transition-colors touch-manipulation"
+          onClick={() => setOpen((prev) => !prev)}
           aria-label={open ? "Close menu" : "Open menu"}
           aria-expanded={open}
         >
@@ -194,92 +216,92 @@ const Navbar = () => {
         </button>
       </div>
 
-      {/* Mobile Animated Drawer Menu */}
-      <AnimatePresence>
-        {open && (
-          <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            exit={{ opacity: 0, height: 0 }}
-            transition={{ duration: 0.25, ease: "easeInOut" }}
-            className="lg:hidden border-t border-primary-foreground/10 bg-primary/98 dark:bg-card/98 backdrop-blur-xl px-5 pt-4 pb-6 overflow-hidden"
-          >
-            <div className="flex flex-col space-y-1">
-              {navLinks.map((link) => {
-                const isActive = location.pathname === link.to;
-                return (
-                  <Link
-                    key={link.to}
-                    to={link.to}
-                    onClick={() => setOpen(false)}
-                    className={`flex items-center justify-between px-3.5 py-3 rounded-xl text-base font-medium transition-colors ${
-                      isActive
-                        ? "bg-accent/15 text-accent font-semibold"
-                        : "text-primary-foreground/85 hover:bg-primary-foreground/5 hover:text-primary-foreground"
-                    }`}
-                  >
-                    <span>{link.label}</span>
-                    {isActive && <span className="w-1.5 h-1.5 rounded-full bg-accent" />}
-                  </Link>
-                );
-              })}
-            </div>
+      {/* Mobile GPU-Composited Overlay Menu (No height/layout reflow or heavy blur lag) */}
+      <div
+        aria-hidden={!open}
+        className={`lg:hidden absolute left-0 right-0 top-full border-t border-primary-foreground/10 bg-primary dark:bg-card shadow-2xl px-5 pt-4 pb-6 max-h-[calc(100dvh-4.5rem)] overflow-y-auto overscroll-contain transition-[opacity,transform,visibility] duration-150 ease-out will-change-transform ${
+          open
+            ? "opacity-100 translate-y-0 visible pointer-events-auto"
+            : "opacity-0 -translate-y-2 invisible pointer-events-none"
+        }`}
+      >
+        <div className="flex flex-col space-y-1">
+          {navLinks.map((link) => {
+            const isActive = location.pathname === link.to;
+            return (
+              <Link
+                key={link.to}
+                to={link.to}
+                tabIndex={open ? 0 : -1}
+                onClick={() => setOpen(false)}
+                className={`flex items-center justify-between px-3.5 py-3 rounded-xl text-base font-medium transition-colors ${
+                  isActive
+                    ? "bg-accent/15 text-accent font-semibold"
+                    : "text-primary-foreground/85 hover:bg-primary-foreground/5 hover:text-primary-foreground"
+                }`}
+              >
+                <span>{link.label}</span>
+                {isActive && <span className="w-1.5 h-1.5 rounded-full bg-accent" />}
+              </Link>
+            );
+          })}
+        </div>
 
-            <div className="mt-5 pt-4 border-t border-primary-foreground/10 space-y-2.5">
-              <ContactMenu phone={PHONE_NUMBER} className="block w-full">
-                <Button
-                  size="default"
-                  variant="outline"
-                  className="w-full justify-center border-primary-foreground/20 bg-primary-foreground/5 text-primary-foreground hover:bg-primary-foreground/10 font-body text-sm"
-                >
-                  <Phone className="h-4 w-4 mr-2 text-accent" />
-                  Call Directly ({PHONE_NUMBER})
-                </Button>
-              </ContactMenu>
+        <div className="mt-5 pt-4 border-t border-primary-foreground/10 space-y-2.5">
+          <ContactMenu phone={PHONE_NUMBER} className="block w-full">
+            <Button
+              size="default"
+              variant="outline"
+              tabIndex={open ? 0 : -1}
+              className="w-full justify-center border-primary-foreground/20 bg-primary-foreground/5 text-primary-foreground hover:bg-primary-foreground/10 font-body text-sm"
+            >
+              <Phone className="h-4 w-4 mr-2 text-accent" />
+              Call Directly ({PHONE_NUMBER})
+            </Button>
+          </ContactMenu>
 
-              {isAdmin ? (
-                <Link to="/add-property" onClick={() => setOpen(false)} className="block">
-                  <Button className="w-full justify-center bg-amber-400 hover:bg-amber-300 text-stone-950 font-bold text-sm h-11 rounded-xl shadow-md">
-                    <PlusCircle className="h-4 w-4 mr-2 text-stone-950" />
-                    List New Property
-                  </Button>
-                </Link>
-              ) : (
-                <Link to="/inquiry" onClick={() => setOpen(false)} className="block">
-                  <Button className="w-full justify-center bg-amber-400 hover:bg-amber-300 text-stone-950 font-bold text-sm h-11 rounded-xl shadow-md">
-                    <PlusCircle className="h-4 w-4 mr-2 text-stone-950" />
-                    Post Rental Requirement
-                  </Button>
-                </Link>
-              )}
+          {isAdmin ? (
+            <Link to="/add-property" tabIndex={open ? 0 : -1} onClick={() => setOpen(false)} className="block">
+              <Button className="w-full justify-center bg-amber-400 hover:bg-amber-300 text-stone-950 font-bold text-sm h-11 rounded-xl shadow-md">
+                <PlusCircle className="h-4 w-4 mr-2 text-stone-950" />
+                List New Property
+              </Button>
+            </Link>
+          ) : (
+            <Link to="/inquiry" tabIndex={open ? 0 : -1} onClick={() => setOpen(false)} className="block">
+              <Button className="w-full justify-center bg-amber-400 hover:bg-amber-300 text-stone-950 font-bold text-sm h-11 rounded-xl shadow-md">
+                <PlusCircle className="h-4 w-4 mr-2 text-stone-950" />
+                Post Rental Requirement
+              </Button>
+            </Link>
+          )}
 
-              {user ? (
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    handleSignOut();
-                    setOpen(false);
-                  }}
-                  className="w-full justify-center text-primary-foreground/70 hover:text-primary-foreground hover:bg-primary-foreground/10 text-sm"
-                >
-                  <LogOut className="h-4 w-4 mr-2" />
-                  Sign Out ({user.full_name || user.phone || user.email?.split("@")[0] || "Account"})
-                </Button>
-              ) : (
-                <Link to="/auth" onClick={() => setOpen(false)} className="block">
-                  <Button
-                    variant="ghost"
-                    className="w-full justify-center text-primary-foreground/80 hover:text-primary-foreground hover:bg-primary-foreground/10 text-sm"
-                  >
-                    <LogIn className="h-4 w-4 mr-2" />
-                    Sign In to Account
-                  </Button>
-                </Link>
-              )}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+          {user ? (
+            <Button
+              variant="ghost"
+              tabIndex={open ? 0 : -1}
+              onClick={() => {
+                handleSignOut();
+                setOpen(false);
+              }}
+              className="w-full justify-center text-primary-foreground/70 hover:text-primary-foreground hover:bg-primary-foreground/10 text-sm"
+            >
+              <LogOut className="h-4 w-4 mr-2" />
+              Sign Out ({user.full_name || user.phone || user.email?.split("@")[0] || "Account"})
+            </Button>
+          ) : (
+            <Link to="/auth" tabIndex={open ? 0 : -1} onClick={() => setOpen(false)} className="block">
+              <Button
+                variant="ghost"
+                className="w-full justify-center text-primary-foreground/80 hover:text-primary-foreground hover:bg-primary-foreground/10 text-sm"
+              >
+                <LogIn className="h-4 w-4 mr-2" />
+                Sign In to Account
+              </Button>
+            </Link>
+          )}
+        </div>
+      </div>
     </header>
   );
 };

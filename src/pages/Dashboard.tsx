@@ -48,7 +48,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import ContactMenu from "@/components/ContactMenu";
-import { registerAdminFcmToken, showDesktopNotification } from "@/integrations/firebase/fcm";
+import { registerAdminFcmToken } from "@/integrations/firebase/fcm";
 import { auth, db } from "@/integrations/firebase/client";
 import {
   doc as fsDoc,
@@ -95,12 +95,6 @@ const Dashboard = () => {
   const [filterDate, setFilterDate] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const isMobile = useIsMobile();
-
-  useEffect(() => {
-    if (typeof window !== "undefined" && "Notification" in window && window.Notification.permission === "granted") {
-      registerAdminFcmToken(user?.id).catch((e) => console.warn("FCM register failed", e));
-    }
-  }, [user?.id]);
 
   useEffect(() => {
     if (!db) {
@@ -190,35 +184,12 @@ const Dashboard = () => {
       }
     );
 
-    let isInitialNotifSnap = true;
     const notifsQ = fsQuery(collection(db, "notifications"), fsOrderBy("createdAt", "desc"));
     const unsubNotifs = onSnapshot(
       notifsQ,
       (snap) => {
         const out: any[] = [];
         snap.forEach((d) => out.push({ id: d.id, ...d.data() }));
-        if (!isInitialNotifSnap) {
-          snap.docChanges().forEach((change) => {
-            if (change.type === "added") {
-              const data = change.doc.data() as any;
-              if (!data?.read) {
-                const title = data?.title || "New Alert";
-                const message = data?.message || "Check the Alerts tab for details.";
-                toast({
-                  title,
-                  description: message,
-                });
-                void showDesktopNotification({
-                  title,
-                  body: message,
-                  url: "/dashboard",
-                  tag: data?.refId ? `${data?.type || "alert"}-${data.refId}` : `notif-${change.doc.id}`,
-                });
-              }
-            }
-          });
-        }
-        isInitialNotifSnap = false;
         setNotifications(out);
         if (!initialLoadStatus.notifications) {
           initialLoadStatus.notifications = true;
@@ -571,29 +542,6 @@ const Dashboard = () => {
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              {typeof window !== "undefined" && "Notification" in window && window.Notification.permission === "granted" && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-11 px-4 text-xs font-medium"
-                  onClick={async () => {
-                    const shown = await showDesktopNotification({
-                      title: "New Site Visit Booking",
-                      body: "Test alert • A TO Z Properties notifications are active",
-                      url: "/dashboard",
-                    });
-                    if (!shown) {
-                      toast({
-                        title: "Desktop alert unavailable",
-                        description: "Verify site notifications are allowed in Chrome settings.",
-                        variant: "destructive",
-                      });
-                    }
-                  }}
-                >
-                  <Bell className="h-4 w-4 mr-2 text-emerald-600" /> Test Alert
-                </Button>
-              )}
               {typeof window !== "undefined" && "Notification" in window && window.Notification.permission !== "granted" && (
                 <Button
                   size="sm"

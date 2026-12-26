@@ -212,9 +212,10 @@ app.post('/sendNotification', async (req, res) => {
           body: message || '',
           icon: 'https://www.atozproperties.co.in/az-logo-clean.png',
           badge: 'https://www.atozproperties.co.in/az-logo-clean.png',
+          ...(refId ? { tag: `${type}-${refId}` } : {}),
         },
         fcmOptions: {
-          link: '/dashboard',
+          link: 'https://www.atozproperties.co.in/dashboard',
         },
       },
       data: { type: String(type || ''), refId: String(refId || ''), link: '/dashboard', ...Object.fromEntries(Object.entries(data || {}).map(([k, v]) => [k, String(v)])) },

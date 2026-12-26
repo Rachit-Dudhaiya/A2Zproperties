@@ -142,9 +142,10 @@ export default async function handler(req: any, res: any) {
           body: message,
           icon: "https://www.atozproperties.co.in/az-logo-clean.png",
           badge: "https://www.atozproperties.co.in/az-logo-clean.png",
+          ...(refId ? { tag: `${type}-${refId}` } : {}),
         },
         fcmOptions: {
-          link: "/dashboard",
+          link: "https://www.atozproperties.co.in/dashboard",
         },
       },
       data: stringData,

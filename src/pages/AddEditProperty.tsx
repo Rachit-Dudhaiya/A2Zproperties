@@ -30,6 +30,8 @@ import { db, getStorageInstance } from "@/integrations/firebase/client";
 import { useQueryClient } from "@tanstack/react-query";
 import { PROPERTIES_QUERY_KEY } from "@/hooks/useProperties";
 import { resolveApiBaseUrl } from "@/lib/notifications";
+import { VISIT_CHARGE } from "@/lib/data";
+import { DEFAULT_VISIT_CHARGE_DESCRIPTION } from "@/lib/properties";
 import uploadImageToCloudinary from "@/lib/cloudinary";
 import {
   collection,
@@ -72,6 +74,11 @@ const defaultForm = {
   total_floors: "",
   has_walkthrough: false,
   video_url: "",
+  owner_name: "",
+  owner_phone: "",
+  visit_charge_enabled: false,
+  visit_charge: VISIT_CHARGE,
+  visit_charge_description: DEFAULT_VISIT_CHARGE_DESCRIPTION,
 };
 
 const AddEditProperty = () => {
@@ -131,6 +138,15 @@ const AddEditProperty = () => {
               total_floors: d.total_floors || "",
               has_walkthrough: Boolean(d.has_walkthrough || loadedVideoUrl),
               video_url: loadedVideoUrl,
+              owner_name: d.owner_name || "",
+              owner_phone: d.owner_phone || "",
+              visit_charge_enabled: Boolean(d.visit_charge_enabled),
+              visit_charge:
+                d.visit_charge !== undefined && d.visit_charge !== null && d.visit_charge !== ""
+                  ? Number(d.visit_charge)
+                  : VISIT_CHARGE,
+              visit_charge_description:
+                d.visit_charge_description || DEFAULT_VISIT_CHARGE_DESCRIPTION,
             });
           }
         } catch (err) {
@@ -327,6 +343,13 @@ const AddEditProperty = () => {
       has_walkthrough: form.has_walkthrough && !!walkthrough,
       video_url: walkthrough,
       instagram_reel_url: walkthrough,
+      owner_name: form.owner_name.trim() || null,
+      owner_phone: form.owner_phone.trim() || null,
+      visit_charge_enabled: Boolean(form.visit_charge_enabled),
+      visit_charge: form.visit_charge_enabled
+        ? Math.max(0, Math.round(Number(form.visit_charge || 0)))
+        : null,
+      visit_charge_description: form.visit_charge_description?.trim() || null,
     };
 
     try {
@@ -579,6 +602,118 @@ const AddEditProperty = () => {
                     placeholder="e.g. 1 Month Rent"
                     className="h-11"
                   />
+                </div>
+              </div>
+
+              {/* Site Visit Charge & Reason (Applies to Property Booking) */}
+              <div className="pt-4 border-t border-border/70 space-y-4">
+                <div className="flex items-center justify-between gap-4 p-3.5 rounded-2xl border border-border bg-muted/30">
+                  <div className="space-y-0.5">
+                    <Label className="text-xs font-semibold text-foreground uppercase tracking-wider flex items-center gap-1.5">
+                      <IndianRupee className="h-3.5 w-3.5 text-primary" />
+                      <span>Property Site Visit Charge</span>
+                    </Label>
+                    <p className="text-[11px] text-muted-foreground">
+                      Enable to set a dedicated booking visit charge (e.g. ₹200) and explain why it applies for this property.
+                    </p>
+                  </div>
+                  <Switch
+                    checked={Boolean(form.visit_charge_enabled)}
+                    onCheckedChange={(checked) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        visit_charge_enabled: checked,
+                        visit_charge:
+                          checked && (prev.visit_charge === undefined || prev.visit_charge === null)
+                            ? VISIT_CHARGE
+                            : prev.visit_charge,
+                        visit_charge_description:
+                          prev.visit_charge_description?.trim() || DEFAULT_VISIT_CHARGE_DESCRIPTION,
+                      }))
+                    }
+                  />
+                </div>
+
+                {form.visit_charge_enabled && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-4 rounded-2xl border border-primary/20 bg-primary/5">
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-semibold text-foreground">Visit Charge Amount (₹)</Label>
+                      <Input
+                        type="number"
+                        min={0}
+                        value={form.visit_charge}
+                        onChange={(e) =>
+                          setForm({ ...form, visit_charge: Math.max(0, Number(e.target.value || 0)) })
+                        }
+                        placeholder="200"
+                        className="h-11 bg-background"
+                      />
+                      <div className="flex items-center gap-1.5 pt-1">
+                        {[0, 200, 300, 500].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setForm({ ...form, visit_charge: preset })}
+                            className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border transition-colors ${
+                              Number(form.visit_charge) === preset
+                                ? "bg-primary text-primary-foreground border-primary"
+                                : "bg-background text-muted-foreground border-border hover:border-primary/50"
+                            }`}
+                          >
+                            {preset === 0 ? "Free (₹0)" : `₹${preset}`}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="sm:col-span-2 space-y-1.5">
+                      <Label className="text-xs font-semibold text-foreground">
+                        Why This Visit Charge Applies (Shown to Visitor)
+                      </Label>
+                      <Textarea
+                        rows={3}
+                        value={form.visit_charge_description}
+                        onChange={(e) => setForm({ ...form, visit_charge_description: e.target.value })}
+                        placeholder={DEFAULT_VISIT_CHARGE_DESCRIPTION}
+                        className="bg-background text-xs resize-none"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Admin-only Private Owner Details (Not shown on public property page) */}
+              <div className="pt-4 border-t border-border/70 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-foreground uppercase tracking-wider">
+                    <ShieldCheck className="h-4 w-4 text-primary" />
+                    <span>Property Owner Details</span>
+                  </div>
+                  <span className="text-[11px] text-muted-foreground">
+                    Visible only in Admin Portal — hidden from public property details
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold text-foreground">Owner Name</Label>
+                    <Input
+                      value={form.owner_name}
+                      onChange={(e) => setForm({ ...form, owner_name: e.target.value })}
+                      placeholder="e.g. Sureshbhai Patel"
+                      className="h-11"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold text-foreground">Owner Phone Number</Label>
+                    <Input
+                      type="tel"
+                      inputMode="tel"
+                      value={form.owner_phone}
+                      onChange={(e) => setForm({ ...form, owner_phone: e.target.value })}
+                      placeholder="e.g. 9876543210"
+                      className="h-11"
+                    />
+                  </div>
                 </div>
               </div>
             </div>

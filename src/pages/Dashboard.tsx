@@ -1267,6 +1267,19 @@ const Dashboard = () => {
                           </Badge>
                         </div>
                         <div className="text-accent font-bold text-sm">{formatPrice(p.price)}</div>
+                        <div className="text-xs text-muted-foreground flex items-center justify-between gap-2 bg-muted/40 px-3 py-2 rounded-xl">
+                          <span className="font-medium text-foreground truncate">
+                            Owner: {p.owner_name || (p.owner_phone ? "Contact" : "-")}
+                          </span>
+                          {p.owner_phone && (
+                            <ContactMenu phone={p.owner_phone} className="inline-block shrink-0">
+                              <Button variant="outline" size="sm" className="h-7 px-2 text-xs">
+                                <Phone className="h-3 w-3 mr-1 text-emerald-600" />
+                                {p.owner_phone}
+                              </Button>
+                            </ContactMenu>
+                          )}
+                        </div>
                         <div className="flex items-center gap-2 pt-2 border-t border-border">
                           <Link to={`/property/${p.id}`}>
                             <Button size="sm" variant="outline" className="h-8 px-2.5 text-xs">
@@ -1303,6 +1316,7 @@ const Dashboard = () => {
                           <th className="text-left p-4">Type</th>
                           <th className="text-left p-4">Monthly Rent / Price</th>
                           <th className="text-left p-4">Status</th>
+                          <th className="text-left p-4">Owner</th>
                           <th className="text-right p-4">Actions</th>
                         </tr>
                       </thead>
@@ -1332,6 +1346,25 @@ const Dashboard = () => {
                                 {isPropertyUnavailable(p) ? getPropertyAvailabilityLabel(p) : p.status || "For Rent"}
                               </Badge>
                             </td>
+                            <td className="p-4">
+                              {p.owner_name || p.owner_phone ? (
+                                <div className="space-y-1">
+                                  <div className="text-xs font-semibold text-foreground">
+                                    {p.owner_name || "Owner"}
+                                  </div>
+                                  {p.owner_phone && (
+                                    <ContactMenu phone={p.owner_phone} className="inline-block">
+                                      <Button variant="outline" size="sm" className="h-7 px-2 text-xs">
+                                        <Phone className="h-3 w-3 mr-1 text-emerald-600" />
+                                        <span>{p.owner_phone}</span>
+                                      </Button>
+                                    </ContactMenu>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-xs text-muted-foreground">-</span>
+                              )}
+                            </td>
                             <td className="p-4 text-right">
                               <div className="flex items-center justify-end gap-1.5">
                                 <Link to={`/property/${p.id}`}>
@@ -1359,7 +1392,7 @@ const Dashboard = () => {
                         ))}
                         {properties.length === 0 && (
                           <tr>
-                            <td colSpan={5} className="p-8 text-center text-muted-foreground text-sm">
+                            <td colSpan={6} className="p-8 text-center text-muted-foreground text-sm">
                               No property listings found.
                             </td>
                           </tr>

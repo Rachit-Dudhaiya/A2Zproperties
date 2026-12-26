@@ -1,3 +1,8 @@
+import { VISIT_CHARGE } from "@/lib/data";
+
+export const DEFAULT_VISIT_CHARGE_DESCRIPTION =
+  "Covers accompanied in-person site visit, key & owner coordination, and dedicated advisor support for up to 3 shortlisted properties.";
+
 export interface PropertyRecord {
   id: string;
   title: string;
@@ -50,6 +55,11 @@ export interface PropertyRecord {
   instagram_reel_url?: string | null;
   walkthrough_url?: string | null;
   has_walkthrough?: boolean | null;
+  owner_name?: string | null;
+  owner_phone?: string | null;
+  visit_charge_enabled?: boolean | null;
+  visit_charge?: number | string | null;
+  visit_charge_description?: string | null;
   createdAt?: { seconds?: number } | any;
   updatedAt?: { seconds?: number } | any;
 }
@@ -283,4 +293,68 @@ export function getAreaLandingUrl(areaName: string): string {
   if (lower.includes("raiya")) return "/rent-raiya-road";
   if (lower.includes("amin marg")) return "/rent-amin-marg";
   return "/flats-for-rent-rajkot";
+}
+
+export interface PropertyVisitChargeConfig {
+  hasCustomCharge: boolean;
+  amount: number;
+  description: string;
+}
+
+export function getPropertyVisitChargeConfig(
+  property?: Partial<PropertyRecord> | null
+): PropertyVisitChargeConfig {
+  const description =
+    String(property?.visit_charge_description || "").trim() || DEFAULT_VISIT_CHARGE_DESCRIPTION;
+  const raw = property?.visit_charge;
+  const parsed = raw !== undefined && raw !== null && raw !== "" ? Number(raw) : NaN;
+
+  if (property?.visit_charge_enabled) {
+    const amount = Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed) : VISIT_CHARGE;
+    return { hasCustomCharge: true, amount, description };
+  }
+
+  return { hasCustomCharge: false, amount: VISIT_CHARGE, description };
+}
+
+export interface ResolvedVisitCharge {
+  amount: number;
+  isCustomPropertyCharge: boolean;
+  isFreeByFirstVisit: boolean;
+  description: string;
+}
+
+export function resolveVisitChargeForProperties(
+  properties: Array<Partial<PropertyRecord> | null | undefined>,
+  isFirstBooking: boolean
+): ResolvedVisitCharge {
+  const valid = (properties || []).filter(Boolean) as Array<Partial<PropertyRecord>>;
+  const configs = valid.map((p) => getPropertyVisitChargeConfig(p));
+  const customConfigs = configs.filter((c) => c.hasCustomCharge);
+
+  if (customConfigs.length > 0) {
+    const primary = customConfigs.reduce((best, curr) =>
+      curr.amount > best.amount ? curr : best
+    );
+    const uniqueDescriptions = Array.from(
+      new Set(customConfigs.map((c) => c.description).filter(Boolean))
+    );
+    return {
+      amount: primary.amount,
+      isCustomPropertyCharge: true,
+      isFreeByFirstVisit: false,
+      description: uniqueDescriptions.join(" • ") || DEFAULT_VISIT_CHARGE_DESCRIPTION,
+    };
+  }
+
+  const customDesc = valid
+    .map((p) => String(p?.visit_charge_description || "").trim())
+    .find(Boolean);
+
+  return {
+    amount: isFirstBooking ? 0 : VISIT_CHARGE,
+    isCustomPropertyCharge: false,
+    isFreeByFirstVisit: isFirstBooking,
+    description: customDesc || DEFAULT_VISIT_CHARGE_DESCRIPTION,
+  };
 }

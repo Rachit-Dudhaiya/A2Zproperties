@@ -7,9 +7,12 @@ import {
   sortProperties,
   getSimilarProperties,
   getAreaLandingUrl,
+  getPropertyVisitChargeConfig,
+  resolveVisitChargeForProperties,
+  DEFAULT_VISIT_CHARGE_DESCRIPTION,
 } from "@/lib/properties";
 import { parseIstSlotDateTime, isSlotPast, generateGoogleCalendarUrl } from "@/lib/calendar";
-import { buildWhatsAppUrl, formatTelHref, toWaNumber } from "@/lib/whatsapp";
+import { buildBookingWhatsAppMessage, buildWhatsAppUrl, formatTelHref, toWaNumber } from "@/lib/whatsapp";
 import { formatPrice, toTitleCase, getOptimizedCloudinaryUrl } from "@/lib/data";
 import { resolveApiBaseUrl } from "@/lib/notifications";
 import { isValidPhone, isValidEmail } from "@/lib/validation";
@@ -101,6 +104,47 @@ describe("properties helpers", () => {
     expect(getAreaLandingUrl("150 Feet Ring Road")).toBe("/rent-150-feet-ring-road");
     expect(getAreaLandingUrl("Mavdi")).toBe("/rent-mavdi");
   });
+
+  it("resolves per-property site visit charge and explanation reason", () => {
+    const defaultConfig = getPropertyVisitChargeConfig(sampleProperties[0]);
+    expect(defaultConfig.hasCustomCharge).toBe(false);
+    expect(defaultConfig.description).toBe(DEFAULT_VISIT_CHARGE_DESCRIPTION);
+
+    const customChargedProperty = {
+      ...sampleProperties[0],
+      visit_charge_enabled: true,
+      visit_charge: 200,
+      visit_charge_description: "Owner key coordination & society entry pass fee.",
+    };
+    const customFreeProperty = {
+      ...sampleProperties[2],
+      visit_charge_enabled: true,
+      visit_charge: 0,
+      visit_charge_description: "Promotional zero-fee visit for this flat.",
+    };
+
+    // Standard policy preserves first-visit-free when no custom property charge is enabled
+    expect(resolveVisitChargeForProperties([sampleProperties[0]], true).amount).toBe(0);
+    expect(resolveVisitChargeForProperties([sampleProperties[0]], false).amount).toBe(200);
+
+    // Custom ₹200 charge applies with its configured reason even on a user's first booking
+    const customResult = resolveVisitChargeForProperties([customChargedProperty], true);
+    expect(customResult.amount).toBe(200);
+    expect(customResult.isCustomPropertyCharge).toBe(true);
+    expect(customResult.description).toBe("Owner key coordination & society entry pass fee.");
+
+    // Custom ₹0 overrides standard subsequent ₹200 charge
+    expect(resolveVisitChargeForProperties([customFreeProperty], false).amount).toBe(0);
+
+    // Multi-property bundle takes highest custom charge and combines unique descriptions
+    const bundleResult = resolveVisitChargeForProperties(
+      [customFreeProperty, customChargedProperty],
+      true
+    );
+    expect(bundleResult.amount).toBe(200);
+    expect(bundleResult.description).toContain("Promotional zero-fee visit");
+    expect(bundleResult.description).toContain("Owner key coordination");
+  });
 });
 
 describe("calendar & IST slot helpers", () => {
@@ -132,8 +176,80 @@ describe("whatsapp, formatting & validation helpers", () => {
   it("normalizes Indian phone numbers for WhatsApp and tel links", () => {
     expect(toWaNumber("6353388626")).toBe("916353388626");
     expect(toWaNumber("06353388626")).toBe("916353388626");
-    expect(buildWhatsAppUrl("Hi", "6353388626")).toBe("https://wa.me/916353388626?text=Hi");
+    expect(buildWhatsAppUrl("Hi", "6353388626")).toBe("https://api.whatsapp.com/send?phone=916353388626&text=Hi");
+    expect(buildWhatsAppUrl("🏠", "6353388626")).toBe(
+      "https://api.whatsapp.com/send?phone=916353388626&text=%F0%9F%8F%A0"
+    );
     expect(formatTelHref("6353388626")).toBe("tel:+916353388626");
+  });
+
+  it("formats booking WhatsApp message with requested layout", () => {
+    const msg = buildBookingWhatsAppMessage({
+      bookingId: "t20V4LBSBoabmzabvDQ6",
+      name: "Tedt",
+      phone: "9687068018",
+      date: "2026-12-26",
+      slot: "4:00 PM",
+      propertyTitles: ["4 BHK Flat with Kitchen Furniture – Kruti Onella"],
+      location: "Kruti Onella, 150 Feet Ring Road",
+      caste: "OBC (ONC)",
+      charge: 200,
+      brokerage: 25000,
+      total: 200,
+    });
+
+    expect(msg).toBe(
+      [
+        "🏠 New Property Booking Request",
+        "",
+        '🆔 Booking ID: "t20V4LBSBoabmzabvDQ6"',
+        "",
+        "👤 Customer: Tedt",
+        "📞 Phone: 9687068018",
+        "📅 Visit Date: 26 Dec 2026",
+        "⏰ Time Slot: 4:00 PM",
+        "",
+        "🏢 Property: 4 BHK Flat with Kitchen Furniture – Kruti Onella",
+        "📍 Location: Kruti Onella, 150 Feet Ring Road",
+        "",
+        "👥 Community: OBC (ONC)",
+        "",
+        "💰 Visit Charge: ₹200",
+        "🤝 Brokerage: ₹25,000",
+        "💵 Total Payable: ₹200",
+        "",
+        "Please confirm the booking and arrange the property visit.",
+      ].join("\n")
+    );
+  });
+
+  it("formats multiple selected properties on separate lines", () => {
+    const msg = buildBookingWhatsAppMessage({
+      bookingId: "1RzJ4dBTkZINmhXv1QaE",
+      name: "test",
+      phone: "9687068018",
+      date: "2026-12-26",
+      slot: "8:30 PM",
+      propertyTitles: [
+        "4 bhk fully luxurious furnished ground floor flat for rent",
+        "Fully furnished 4 bhk with parking tenament for rent near SadhuVaswani road",
+        "Fully furnished 3 bhk flat for rent on kalavad road",
+      ],
+      location: "Raiya road / SadhuVaswani Road / Kalavad road",
+      caste: "OBC",
+      charge: 200,
+      brokerage: 65000,
+      total: 200,
+    });
+
+    expect(msg).toContain(
+      [
+        "🏢 Property: 4 bhk fully luxurious furnished ground floor flat for rent",
+        "🏢 Fully furnished 4 bhk with parking tenament for rent near SadhuVaswani road",
+        "🏢 Fully furnished 3 bhk flat for rent on kalavad road",
+        "📍 Location: Raiya road / SadhuVaswani Road / Kalavad road",
+      ].join("\n")
+    );
   });
 
   it("formats prices, titles, and Cloudinary URLs", () => {

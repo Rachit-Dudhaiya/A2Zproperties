@@ -17,9 +17,26 @@ export const formatTelHref = (raw: string = MAIN_PHONE) => {
 export const buildWhatsAppUrl = (text?: string, rawPhone: string = MAIN_PHONE) => {
   const phone = toWaNumber(rawPhone);
   if (!phone) return "";
-  const base = `https://wa.me/${phone}`;
-  return text ? `${base}?text=${encodeURIComponent(text)}` : base;
+  // Use api.whatsapp.com/send directly instead of wa.me short-link redirect,
+  // because wa.me server redirects can corrupt multi-byte UTF-8 emojis into .
+  const base = `https://api.whatsapp.com/send?phone=${phone}`;
+  return text ? `${base}&text=${encodeURIComponent(text)}` : base;
 };
+
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+export const formatVisitDateDisplay = (rawDate: string): string => {
+  const match = (rawDate || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return rawDate;
+  const year = Number(match[1]);
+  const monthIdx = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const monthLabel = SHORT_MONTHS[monthIdx];
+  if (!monthLabel || !Number.isFinite(day) || !Number.isFinite(year)) return rawDate;
+  return `${day} ${monthLabel} ${year}`;
+};
+
+const formatRupees = (amount: number) => `\u20B9${Number(amount || 0).toLocaleString("en-IN")}`;
 
 export interface WhatsAppBookingPayload {
   bookingId?: string;
@@ -37,23 +54,60 @@ export interface WhatsAppBookingPayload {
 }
 
 export const buildBookingWhatsAppMessage = (payload: WhatsAppBookingPayload) => {
-  const lines = [
-    "New Booking Request",
-    payload.bookingId ? `Booking ID: ${payload.bookingId}` : "",
-    `Name: ${payload.name}`,
-    `Phone: ${payload.phone}`,
-    `Visit Date: ${payload.date}`,
-    `Time Slot: ${payload.slot}`,
-    payload.propertyTitles?.length > 0 ? `Properties: ${payload.propertyTitles.join(", ")}` : "Properties: -",
-    payload.location ? `Location: ${payload.location}` : "",
-    payload.caste ? `Caste/Community: ${payload.caste}` : "",
-    typeof payload.charge === "number" ? `Visit Charge: Rs ${payload.charge}` : "",
-    typeof payload.brokerage === "number" && payload.brokerage > 0 ? `Brokerage: Rs ${payload.brokerage}` : "",
-    typeof payload.total === "number" ? `Total Payable: Rs ${payload.total}` : "",
-    payload.notes ? `Notes: ${payload.notes}` : "",
-  ].filter(Boolean);
+  const sections: string[] = [];
 
-  return lines.join("\n");
+  sections.push("\u{1F3E0} New Property Booking Request");
+
+  if (payload.bookingId) {
+    sections.push(`\u{1F194} Booking ID: "${payload.bookingId}"`);
+  }
+
+  sections.push(
+    [
+      `\u{1F464} Customer: ${payload.name}`,
+      `\u{1F4DE} Phone: ${payload.phone}`,
+      `\u{1F4C5} Visit Date: ${formatVisitDateDisplay(payload.date)}`,
+      `\u{23F0} Time Slot: ${payload.slot}`,
+    ].join("\n")
+  );
+
+  const titles = (payload.propertyTitles || []).filter(Boolean);
+  const propertyLines =
+    titles.length > 0
+      ? titles.map((title, idx) =>
+          idx === 0 ? `\u{1F3E2} Property: ${title}` : `\u{1F3E2} ${title}`
+        )
+      : ["\u{1F3E2} Property: -"];
+  if (payload.location) {
+    propertyLines.push(`\u{1F4CD} Location: ${payload.location}`);
+  }
+  sections.push(propertyLines.join("\n"));
+
+  if (payload.caste) {
+    sections.push(`\u{1F465} Community: ${payload.caste}`);
+  }
+
+  const paymentLines: string[] = [];
+  if (typeof payload.charge === "number") {
+    paymentLines.push(`\u{1F4B0} Visit Charge: ${formatRupees(payload.charge)}`);
+  }
+  if (typeof payload.brokerage === "number" && payload.brokerage > 0) {
+    paymentLines.push(`\u{1F91D} Brokerage: ${formatRupees(payload.brokerage)}`);
+  }
+  if (typeof payload.total === "number") {
+    paymentLines.push(`\u{1F4B5} Total Payable: ${formatRupees(payload.total)}`);
+  }
+  if (paymentLines.length > 0) {
+    sections.push(paymentLines.join("\n"));
+  }
+
+  if (payload.notes) {
+    sections.push(`\u{1F4DD} Notes: ${payload.notes}`);
+  }
+
+  sections.push("Please confirm the booking and arrange the property visit.");
+
+  return sections.join("\n\n");
 };
 
 export const openBookingWhatsApp = (payload: WhatsAppBookingPayload) => {

@@ -226,7 +226,7 @@ export default function PropertyModal({ propertyId, trigger }: Props) {
                         )}
                       </div>
                       <div>
-                        <div className="font-medium">{property.listed_by === 'ATOZ PROPERTIES' ? 'ATOZ PROPERTIES' : (property.agent_name || property.owner_name || 'Agent')}</div>
+                        <div className="font-medium">{property.listed_by === 'ATOZ PROPERTIES' ? 'ATOZ PROPERTIES' : (property.agent_name || 'Agent')}</div>
                         <div className="text-sm text-muted-foreground">{property.agent_role || 'Seller'}</div>
                       </div>
                     </div>

@@ -21,6 +21,7 @@ import { buildWhatsAppUrl, formatTelHref } from "@/lib/whatsapp";
 import {
   getPropertyAvailabilityLabel,
   getPropertyImages,
+  getPropertyVisitChargeConfig,
   getSimilarProperties,
   getWalkthroughUrl,
   isPropertyUnavailable,
@@ -92,7 +93,6 @@ const PropertyDetail = () => {
   const lastVerifiedRaw = property.last_verified || null;
 
   const detailItems: { label: string; value: string }[] = [
-    { label: "Property ID", value: property.id },
     { label: "Type", value: displayValue(property.type) },
     { label: "Availability", value: availabilityLabel },
     ...(lastVerifiedRaw ? [{ label: "Last Verified", value: String(lastVerifiedRaw) }] : []),
@@ -263,7 +263,7 @@ const PropertyDetail = () => {
                       )}
                     </div>
                     <span className="text-xs text-muted-foreground font-mono uppercase tracking-wider">
-                      ID: {property.id}
+                      Verified Listing
                     </span>
                   </div>
                 </div>
@@ -372,16 +372,31 @@ const PropertyDetail = () => {
                 </div>
               </div>
 
-              <div className="p-4 rounded-xl bg-muted/60 border border-border space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    First Site Visit
-                  </span>
-                  <span className="font-display font-bold text-lg text-foreground">FREE</span>
-                </div>
-                <p className="text-[11px] text-muted-foreground leading-snug">
-                  Your first site booking is free. Subsequent visits carry a ₹{VISIT_CHARGE} visit fee covering up to 3 shortlisted properties with our advisor.
-                </p>
+              <div className="p-4 rounded-xl bg-muted/60 border border-border space-y-1.5">
+                {(() => {
+                  const visitConfig = getPropertyVisitChargeConfig(property);
+                  return (
+                    <>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                          {visitConfig.hasCustomCharge ? "Site Visit Charge" : "First Site Visit"}
+                        </span>
+                        <span className="font-display font-bold text-lg text-foreground">
+                          {visitConfig.hasCustomCharge
+                            ? visitConfig.amount === 0
+                              ? "FREE"
+                              : `₹${visitConfig.amount}`
+                            : "FREE"}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground leading-snug">
+                        {visitConfig.hasCustomCharge
+                          ? visitConfig.description
+                          : `Your first site booking is free (₹${VISIT_CHARGE} thereafter). ${visitConfig.description}`}
+                      </p>
+                    </>
+                  );
+                })()}
               </div>
 
               <div className="space-y-3">

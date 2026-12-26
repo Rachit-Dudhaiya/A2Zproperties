@@ -22,7 +22,6 @@ import {
   BUSINESS_CITY,
   TIME_SLOTS_MORNING,
   TIME_SLOTS_EVENING,
-  VISIT_CHARGE,
   MAX_PROPERTIES_PER_VISIT,
   SLOT_CAPACITY,
   UPI_ID,
@@ -33,6 +32,7 @@ import {
   isPropertyUnavailable,
   normalizePropertyCategory,
   normalizePropertyIntent,
+  resolveVisitChargeForProperties,
 } from "@/lib/properties";
 import { useProperties } from "@/hooks/useProperties";
 import { openBookingWhatsApp } from "@/lib/whatsapp";
@@ -106,12 +106,27 @@ export default function BookSlot() {
     () => (selectedPropertyId ? [selectedPropertyId, ...extraPropertyIds] : []),
     [selectedPropertyId, extraPropertyIds]
   );
+  const selectedPropertiesList = useMemo(() => {
+    const pool =
+      catalogProperties.length > 0
+        ? catalogProperties
+        : [property, ...relatedProperties].filter(Boolean);
+    return selectedPropertyIds
+      .map((pid) => pool.find((p) => p.id === pid))
+      .filter(Boolean);
+  }, [catalogProperties, property, relatedProperties, selectedPropertyIds]);
+
   const brokerage =
     property && (property.status === "For Rent" || (property.listed_by && String(property.status).toLowerCase().includes("rent")))
       ? Number(property.price || 0)
       : 0;
   const isFirstBooking = previousBookingCount === 0;
-  const totalDueNow = isFirstBooking ? 0 : VISIT_CHARGE;
+  const visitChargeResolution = useMemo(
+    () => resolveVisitChargeForProperties(selectedPropertiesList, isFirstBooking),
+    [selectedPropertiesList, isFirstBooking]
+  );
+  const totalDueNow = visitChargeResolution.amount;
+  const isFreeVisit = totalDueNow === 0;
 
   const upiPayUrl = (() => {
     const note = property?.title ? `Site Visit - ${property.title}` : "Site Visit Booking";
@@ -197,7 +212,7 @@ export default function BookSlot() {
   }, [user?.id]);
 
   useEffect(() => {
-    if (isFirstBooking) {
+    if (isFreeVisit) {
       setPaymentMethod("free_first_booking");
       setPaymentScreenshot(null);
       setPaymentScreenshotPreview(null);
@@ -205,7 +220,7 @@ export default function BookSlot() {
     } else if (paymentMethod === "free_first_booking") {
       setPaymentMethod("cash_upi_on_visit");
     }
-  }, [isFirstBooking, paymentMethod]);
+  }, [isFreeVisit, paymentMethod]);
 
   const toggleExtra = (pid: string) => {
     if (extraPropertyIds.includes(pid)) {
@@ -389,10 +404,10 @@ export default function BookSlot() {
     if (!date) nextErrors.date = "Visit date is required";
     if (!slot) nextErrors.slot = "Please select a time slot";
     if (!caste.trim()) nextErrors.caste = "Caste / Community is required";
-    if (!isFirstBooking && paymentMethod === "online" && !paymentScreenshot) nextErrors.screenshot = "Payment screenshot is required";
-    if (!agree) nextErrors.agree = isFirstBooking
-      ? "You must accept the free first booking agreement"
-      : "You must accept the ₹200 booking charge agreement";
+    if (!isFreeVisit && paymentMethod === "online" && !paymentScreenshot) nextErrors.screenshot = "Payment screenshot is required";
+    if (!agree) nextErrors.agree = isFreeVisit
+      ? "You must accept the free visit booking agreement"
+      : `You must accept the ₹${totalDueNow} booking charge agreement`;
 
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) {
@@ -451,7 +466,7 @@ export default function BookSlot() {
         brokerage: brokerage || 0,
         payment: {
           amount: totalDueNow,
-          status: isFirstBooking ? "free" : paymentMethod === "online" ? "submitted" : "pending",
+          status: isFreeVisit ? "free" : paymentMethod === "online" ? "submitted" : "pending",
           method: paymentMethod,
           breakdown: { visit: totalDueNow },
         },
@@ -459,12 +474,26 @@ export default function BookSlot() {
         createdAt: serverTimestamp(),
       });
 
-      if (!isFirstBooking && paymentMethod === "online") {
+      if (!isFreeVisit && paymentMethod === "online") {
         await submitPaymentScreenshot(bkRef.id);
       }
 
-      const allKnown = [property, ...relatedProperties].filter(Boolean);
-      const propertyTitles = selectedPropertyIds.map((pid) => allKnown.find((p) => p.id === pid)?.title || pid);
+      const allKnown = catalogProperties.length > 0
+        ? catalogProperties
+        : [property, ...relatedProperties].filter(Boolean);
+      const selectedProps = selectedPropertyIds
+        .map((pid) => allKnown.find((p) => p.id === pid))
+        .filter(Boolean);
+      const propertyTitles = selectedPropertyIds.map(
+        (pid) => allKnown.find((p) => p.id === pid)?.title || pid
+      );
+      const locations = Array.from(
+        new Set(
+          selectedProps
+            .map((p: any) => (p?.location || p?.address || "").toString().trim())
+            .filter(Boolean)
+        )
+      ).join(" / ");
 
       openBookingWhatsApp({
         bookingId: bkRef.id,
@@ -473,7 +502,7 @@ export default function BookSlot() {
         date,
         slot,
         propertyTitles,
-        location: property?.location,
+        location: locations || property?.location || property?.address,
         caste,
         charge: totalDueNow,
         brokerage: brokerage || 0,
@@ -536,7 +565,17 @@ export default function BookSlot() {
 
             <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-medium self-start sm:self-auto">
               <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                <span>{!eligibilityChecked ? "Checking booking offer..." : isFirstBooking ? "First Visit Free" : `₹${VISIT_CHARGE} Standard Visit Charge`}</span>
+              <span>
+                {!eligibilityChecked
+                  ? "Checking booking offer..."
+                  : visitChargeResolution.isCustomPropertyCharge
+                    ? isFreeVisit
+                      ? "Free Site Visit"
+                      : `₹${totalDueNow} Property Visit Charge`
+                    : isFreeVisit
+                      ? "First Visit Free"
+                      : `₹${totalDueNow} Standard Visit Charge`}
+              </span>
             </div>
           </div>
 
@@ -994,8 +1033,12 @@ export default function BookSlot() {
 
                     <div className="space-y-2 text-xs">
                       <div className="flex justify-between text-muted-foreground">
-                        <span>Physical Accompaniment & Key Inspection Fee</span>
-                        <span className="font-semibold text-foreground">{isFirstBooking ? "FREE" : `₹${VISIT_CHARGE}`}</span>
+                        <span>
+                          {visitChargeResolution.isCustomPropertyCharge
+                            ? "Property Site Visit Charge"
+                            : "Physical Accompaniment & Key Inspection Fee"}
+                        </span>
+                        <span className="font-semibold text-foreground">{isFreeVisit ? "FREE" : `₹${totalDueNow}`}</span>
                       </div>
                       <div className="flex justify-between text-muted-foreground">
                         <span>Additional Property Coordination</span>
@@ -1003,8 +1046,15 @@ export default function BookSlot() {
                       </div>
                       <div className="border-t border-border/80 pt-2 flex justify-between text-sm font-bold text-foreground">
                         <span>Total Due Now</span>
-                        <span className="text-accent text-base">{totalDueNow === 0 ? "FREE" : `₹${totalDueNow}`}</span>
+                        <span className="text-accent text-base">{isFreeVisit ? "FREE" : `₹${totalDueNow}`}</span>
                       </div>
+                    </div>
+
+                    <div className="mt-3 rounded-xl bg-background/80 border border-border/60 p-3 text-[11px] text-muted-foreground leading-relaxed">
+                      <span className="font-semibold text-foreground block mb-0.5">
+                        Why this visit charge applies:
+                      </span>
+                      {visitChargeResolution.description}
                     </div>
 
                     {brokerage > 0 && (
@@ -1016,17 +1066,23 @@ export default function BookSlot() {
 
                   {/* Payment Method Selection */}
                   <div className="space-y-3">
-                    <label className="block text-sm font-medium text-foreground">{isFirstBooking ? "First booking offer" : "Select Payment Method"}</label>
+                    <label className="block text-sm font-medium text-foreground">
+                      {isFreeVisit ? "Visit Offer Applied" : "Select Payment Method"}
+                    </label>
                     <Select value={paymentMethod} onValueChange={setPaymentMethod}>
                       <SelectTrigger className="h-11">
                         <SelectValue placeholder="Choose payment method" />
                       </SelectTrigger>
                       <SelectContent>
-                        {isFirstBooking ? (
+                        {isFreeVisit ? (
                           <SelectItem value="free_first_booking">
                             <div className="flex items-center gap-2">
                               <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                              <span>Free First Site Visit</span>
+                              <span>
+                                {visitChargeResolution.isCustomPropertyCharge
+                                  ? "Free Site Visit"
+                                  : "Free First Site Visit"}
+                              </span>
                             </div>
                           </SelectItem>
                         ) : (
@@ -1034,7 +1090,7 @@ export default function BookSlot() {
                         <SelectItem value="cash_upi_on_visit">
                           <div className="flex items-center gap-2">
                             <Banknote className="h-4 w-4 text-emerald-600" />
-                            <span>Pay ₹200 on Site (Cash or UPI at Visit)</span>
+                            <span>Pay ₹{totalDueNow} on Site (Cash or UPI at Visit)</span>
                           </div>
                         </SelectItem>
                         <SelectItem value="online">
@@ -1050,7 +1106,7 @@ export default function BookSlot() {
                   </div>
 
                   {/* Online UPI Payment Section */}
-                  {!isFirstBooking && paymentMethod === "online" && (
+                  {!isFreeVisit && paymentMethod === "online" && (
                     <motion.div
                       initial={{ opacity: 0, height: 0 }}
                       animate={{ opacity: 1, height: "auto" }}
@@ -1140,7 +1196,7 @@ export default function BookSlot() {
                     </div>
                     <ul className="text-[11px] text-muted-foreground space-y-1 list-disc pl-4 leading-relaxed">
                       <li>
-                        <strong>What it covers:</strong> Accompanied visit for up to {MAX_PROPERTIES_PER_VISIT} shortlisted properties in this single time slot ({isFirstBooking ? "Free on your first booking" : `₹${VISIT_CHARGE} per booking`}).
+                        <strong>What it covers:</strong> Accompanied visit for up to {MAX_PROPERTIES_PER_VISIT} shortlisted properties in this single time slot ({isFreeVisit ? "Free visit" : `₹${totalDueNow} per booking`}). {visitChargeResolution.description}
                       </li>
                       <li>
                         <strong>Approval flow:</strong> Requests are recorded as <em>Pending</em> and confirmed once our coordinator verifies property keys and slot availability.
@@ -1160,10 +1216,10 @@ export default function BookSlot() {
                         className="mt-0.5 rounded border-border text-primary focus:ring-primary h-4 w-4"
                       />
                       <div className="text-xs text-foreground font-body leading-relaxed">
-                        {isFirstBooking ? (
-                          <>I confirm my request under the <strong>free first site visit offer</strong>, and</>
+                        {isFreeVisit ? (
+                          <>I confirm my request under the <strong>free site visit offer</strong>, and</>
                         ) : (
-                          <>I confirm the <strong>₹{VISIT_CHARGE} site visit booking fee</strong> for this visit, and</>
+                          <>I confirm the <strong>₹{totalDueNow} site visit booking fee</strong> for this visit, and</>
                         )} I will be present on time at the agreed location.
                       </div>
                     </label>
